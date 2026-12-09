@@ -1,8 +1,10 @@
 import { useEditorStore } from '@/stores'
 import useEditorViewTypeStore from '@/stores/useEditorViewTypeStore'
 import { FC, useMemo } from 'react'
+import { useTranslation } from 'react-i18next'
 import { EditorViewType } from 'rme'
 import styled from 'styled-components'
+import { MfIconButton } from '../../../ui-v2/Button'
 import { ToolbarSection, usePriorityHidden } from '../responsive'
 import { ViewSwitcher } from '../WysiwygToolbar/components/ViewSwitcher'
 
@@ -23,6 +25,7 @@ const ToolbarWrapper = styled.div`
 export const PreviewToolbar: FC = () => {
   const { activeId } = useEditorStore()
   const { getEditorViewType } = useEditorViewTypeStore()
+  const { t } = useTranslation()
 
   const viewType = activeId ? getEditorViewType(activeId) : EditorViewType.WYSIWYG
 
@@ -40,6 +43,16 @@ export const PreviewToolbar: FC = () => {
     <ToolbarWrapper ref={containerRef}>
       <ToolbarSection id="common" registerWidth={registerItemWidth} hidden={hiddenIds.has('common')}>
         <ViewSwitcher />
+        <MfIconButton
+          size='small'
+          rounded='smooth'
+          icon='ri-search-line'
+          ariaLabel={t('find.placeholder', { defaultValue: 'Find in document' })}
+          tooltipProps={{
+            title: `${t('find.placeholder', { defaultValue: 'Find in document' })} (⌘F)`,
+          }}
+          onClick={() => window.dispatchEvent(new CustomEvent('mf:find_replace:open'))}
+        />
       </ToolbarSection>
     </ToolbarWrapper>
   )

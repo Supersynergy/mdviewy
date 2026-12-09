@@ -15,10 +15,10 @@ describe('smartActions helpers', () => {
   it('extracts urls and mac/local paths without duplicates', () => {
     const refs = extractSmartReferences(
       `Open https://example.com/docs.
-See [local](./docs/spec.md), "/Users/master/projects/mdviewy/README.md" and ./docs/spec.md.`,
+See [local](./docs/spec.md), "/Users/demo/projects/mdviewy/README.md" and ./docs/spec.md.`,
       {
-        currentDir: '/Users/master/projects/mdviewy',
-        workspaceRoot: '/Users/master/projects/mdviewy',
+        currentDir: '/Users/demo/projects/mdviewy',
+        workspaceRoot: '/Users/demo/projects/mdviewy',
       },
     )
 
@@ -26,12 +26,12 @@ See [local](./docs/spec.md), "/Users/master/projects/mdviewy/README.md" and ./do
       { kind: 'url', value: 'https://example.com/docs', label: 'example.com/docs' },
       {
         kind: 'path',
-        value: '/Users/master/projects/mdviewy/docs/spec.md',
+        value: '/Users/demo/projects/mdviewy/docs/spec.md',
         label: 'spec.md',
       },
       {
         kind: 'path',
-        value: '/Users/master/projects/mdviewy/README.md',
+        value: '/Users/demo/projects/mdviewy/README.md',
         label: 'README.md',
       },
     ])
@@ -39,7 +39,7 @@ See [local](./docs/spec.md), "/Users/master/projects/mdviewy/README.md" and ./do
 
   it('detects GitHub owner/repo mentions and ignores local path fragments', () => {
     const refs = extractSmartReferences(
-      'Use ujjwalkarn/Machine-Learning-Tutorials or nordbyte/rescope, not /Users/master/project.',
+      'Use ujjwalkarn/Machine-Learning-Tutorials or nordbyte/rescope, not /Users/demo/project.',
     )
 
     expect(refs).toContainEqual({
@@ -57,7 +57,7 @@ See [local](./docs/spec.md), "/Users/master/projects/mdviewy/README.md" and ./do
   })
 
   it('locates inline path and GitHub tokens around the hovered offset', () => {
-    const text = 'Open `~/projects/synapse/tuning.md` and nordbyte/rescope now.'
+    const text = 'Open `~/projects/notes/tuning.md` and nordbyte/rescope now.'
     const refs = collectInlineSmartReferences(text)
 
     expect(refs.map((ref) => ref.kind)).toEqual(['path', 'github'])
@@ -67,33 +67,33 @@ See [local](./docs/spec.md), "/Users/master/projects/mdviewy/README.md" and ./do
     })
     expect(findSmartReferenceAroundOffset(text, text.indexOf('tuning.md'))).toMatchObject({
       kind: 'path',
-      value: '~/projects/synapse/tuning.md',
+      value: '~/projects/notes/tuning.md',
     })
   })
 
   it('builds an AI context pack and can hide code blocks', () => {
     const pack = buildAiContextPack(
       {
-        path: '/Users/master/project/a.md',
+        path: '/Users/demo/project/a.md',
         name: 'a.md',
-        workspaceRoot: '/Users/master/project',
+        workspaceRoot: '/Users/demo/project',
         content: 'Text\n\n```ts\nsecretCode()\n```\n',
       },
       { hideCode: true },
     )
 
     expect(stripCodeBlocks('A\n```js\nx()\n```\nB')).toContain('[code block hidden]')
-    expect(pack).toContain('File: /Users/master/project/a.md')
-    expect(pack).toContain('Workspace: /Users/master/project')
+    expect(pack).toContain('File: /Users/demo/project/a.md')
+    expect(pack).toContain('Workspace: /Users/demo/project')
     expect(pack).toContain('[code block hidden]')
     expect(pack).not.toContain('secretCode')
   })
 
   it('builds compact Claude/Codex handoff prompts and limits reference scans early', () => {
     const ctx = {
-      path: '/Users/master/project/a.md',
+      path: '/Users/demo/project/a.md',
       name: 'a.md',
-      workspaceRoot: '/Users/master/project',
+      workspaceRoot: '/Users/demo/project',
     }
 
     expect(buildAgentHandoffPrompt(ctx, 'claude')).toContain('respect AGENTS.md/CLAUDE.md')
@@ -131,9 +131,9 @@ Text for the plan.
 
   it('builds a deterministic document brief for assistant handoff', () => {
     const brief = buildDocumentBrief({
-      path: '/Users/master/project/plan.md',
+      path: '/Users/demo/project/plan.md',
       name: 'plan.md',
-      workspaceRoot: '/Users/master/project',
+      workspaceRoot: '/Users/demo/project',
       content: '---\ntags: [release, mac]\n---\n# Plan\n## Verify\nShip it.',
     })
 

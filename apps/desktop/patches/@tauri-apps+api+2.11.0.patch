@@ -1,0 +1,37 @@
+diff --git a/node_modules/@tauri-apps/api/event.js b/node_modules/@tauri-apps/api/event.js
+--- a/node_modules/@tauri-apps/api/event.js
++++ b/node_modules/@tauri-apps/api/event.js
+@@ -39,8 +39,12 @@
+  * @param eventId Event identifier
+  * @returns
+  */
+-async function _unlisten(event, eventId) {
+-    window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener(event, eventId);
++async function _unlisten(event, eventId, handlerId) {
++    if (handlerId === undefined) {
++        window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener(event, eventId);
++    } else {
++        window.__TAURI_INTERNALS__.unregisterCallback(handlerId);
++    }
+     await invoke('plugin:event|unlisten', {
+         event,
+         eventId
+@@ -73,12 +77,16 @@
+     const target = typeof (options === null || options === void 0 ? void 0 : options.target) === 'string'
+         ? { kind: 'AnyLabel', label: options.target }
+         : ((_a = options === null || options === void 0 ? void 0 : options.target) !== null && _a !== void 0 ? _a : { kind: 'Any' });
++    const handlerId = transformCallback(handler);
+     return invoke('plugin:event|listen', {
+         event,
+         target,
+-        handler: transformCallback(handler)
++        handler: handlerId
+     }).then((eventId) => {
+-        return async () => _unlisten(event, eventId);
++        return async () => _unlisten(event, eventId, handlerId);
++    }).catch((error) => {
++        window.__TAURI_INTERNALS__.unregisterCallback(handlerId);
++        throw error;
+     });
+ }
+ /**

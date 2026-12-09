@@ -1,5 +1,6 @@
 use crate::app::{conf::AppConf, window_manager};
 use std::path::PathBuf;
+use std::sync::Mutex;
 use tauri::{utils::config::WebviewUrl, AppHandle, Emitter, WebviewWindowBuilder};
 
 #[cfg(target_os = "macos")]
@@ -7,12 +8,24 @@ use tauri::TitleBarStyle;
 #[cfg(target_os = "macos")]
 use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial, NSVisualEffectState};
 
+/// Non-blocking init guard preventing concurrent `setup::init` calls from
+/// racing to build duplicate `main` windows (SIGABRT on `open -a`).
+static INIT_LOCK: Mutex<()> = Mutex::new(());
+
+fn acquire_init_guard() -> Option<std::sync::MutexGuard<'static, ()>> {
+    INIT_LOCK.try_lock().ok()
+}
+
 pub fn init(
     app_handle: AppHandle,
     opened_paths: Vec<String>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let Some(_init_guard) = acquire_init_guard() else {
+        tracing::info!("[BOOT] setup::init skipped — concurrent init in progress");
+        return Ok(());
+    };
     let _setup_start = std::time::Instant::now();
-    eprintln!("[BOOT] setup::init start");
+    tracing::info!("[BOOT] setup::init start");
 
     // 首先检查是否已经存在窗口
     if let Some(existing_window) = window_manager::get_last_opened_window(&app_handle) {
@@ -38,7 +51,7 @@ pub fn init(
         &opened_paths,
         false,
     ))
-    .title("mdviewy")
+    .title("MDMaster")
     .resizable(true)
     .fullscreen(false)
     .theme(Some(theme))
@@ -49,7 +62,7 @@ pub fn init(
     let main_win = main_win.title_bar_style(TitleBarStyle::Transparent);
 
     let window = main_win.build()?;
-    eprintln!(
+    tracing::info!(
         "[BOOT] window built at {}ms",
         _setup_start.elapsed().as_millis()
     );
@@ -91,4 +104,20 @@ pub fn init(
     window_manager::record_last_window_label(&window_label);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::acquire_init_guard;
+
+    #[test]
+    fn init_guard_is_non_reentrant() {
+        let first = acquire_init_guard().expect("first acquire must succeed");
+        assert!(
+            acquire_init_guard().is_none(),
+            "second acquire while held must return None instead of blocking"
+        );
+        drop(first);
+        assert!(acquire_init_guard().is_some());
+    }
 }

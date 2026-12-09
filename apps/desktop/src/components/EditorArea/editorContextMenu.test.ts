@@ -99,7 +99,7 @@ describe('buildEditorContextMenu', () => {
       actions(),
     )
 
-    expect('label' in items[0] && items[0].label).toContain('Open https://example.com')
+    expect('label' in items[0] && items[0].label).toBe('Open in browser')
     expect(labels(items)).toEqual(expect.arrayContaining(['Copy link address', 'Copy link text']))
   })
 
@@ -112,7 +112,7 @@ describe('buildEditorContextMenu', () => {
     )
     const found = labels(items)
 
-    expect('label' in items[0] && items[0].label).toBe('Open /docs/a.md')
+    expect('label' in items[0] && items[0].label).toBe('Open in MDMaster')
     expect(found).toEqual(
       expect.arrayContaining(['Reveal in Finder', 'Open with default app', 'Copy path']),
     )
@@ -263,6 +263,204 @@ describe('buildEditorContextMenu', () => {
   })
 })
 
+const find = (items: ReturnType<typeof buildEditorContextMenu>, value: string) =>
+  items.find((item) => 'value' in item && item.value === value)
+
+const run = (item: ReturnType<typeof find>) => {
+  if (item && 'handler' in item) item.handler?.()
+}
+
+describe('link menu per target kind', () => {
+  const FILE = '/Users/me/notes/index.md'
+
+  it('web link: browser open, address, Markdown link, text; no path entries', () => {
+    const openLink = vi.fn()
+    const copy = vi.fn()
+    const items = buildEditorContextMenu(
+      target({ filePath: FILE, link: { href: 'https://a.dev/x', text: 'A [site]' } }),
+      actions({ openLink, copy }),
+    )
+    const found = labels(items)
+
+    expect(found).toEqual(
+      expect.arrayContaining([
+        'Open in browser',
+        'Copy link address',
+        'Copy as Markdown link',
+        'Copy link text',
+      ]),
+    )
+    expect(found).not.toContain('Copy path')
+    expect(found).not.toContain('Open in MDMaster')
+
+    run(find(items, 'link-open'))
+    expect(openLink).toHaveBeenCalledWith('https://a.dev/x')
+    run(find(items, 'link-copy-markdown'))
+    expect(copy).toHaveBeenLastCalledWith('[A \\[site\\]](https://a.dev/x)')
+  })
+
+  it('markdown file link: open in MDMaster, reveal, full and relative path', () => {
+    const copy = vi.fn()
+    const revealPath = vi.fn()
+    const items = buildEditorContextMenu(
+      target({ filePath: FILE, link: { href: './docs/a.md#intro', text: 'A' } }),
+      actions({ copy, revealPath }),
+    )
+
+    expect(labels(items)).toEqual(
+      expect.arrayContaining([
+        'Open in MDMaster',
+        'Open with default app',
+        'Reveal in Finder',
+        'Copy path',
+        'Copy relative path',
+        'Copy link address',
+      ]),
+    )
+    run(find(items, 'link-reveal'))
+    expect(revealPath).toHaveBeenCalledWith('/Users/me/notes/docs/a.md')
+    run(find(items, 'link-copy-path'))
+    expect(copy).toHaveBeenLastCalledWith('/Users/me/notes/docs/a.md')
+    run(find(items, 'link-copy-relative'))
+    expect(copy).toHaveBeenLastCalledWith('docs/a.md')
+  })
+
+  it('anchor link: jump to the heading, nothing about files', () => {
+    const openLink = vi.fn()
+    const items = buildEditorContextMenu(
+      target({ filePath: FILE, link: { href: '#setup', text: 'Setup' } }),
+      actions({ openLink }),
+    )
+
+    expect(labels(items)).toContain('Go to heading')
+    expect(find(items, 'link-reveal')).toBeUndefined()
+    expect(find(items, 'link-copy-path')).toBeUndefined()
+    run(find(items, 'link-open'))
+    expect(openLink).toHaveBeenCalledWith('#setup')
+  })
+
+  it('mail link opens with the default app and offers no path entries', () => {
+    const found = labels(
+      buildEditorContextMenu(
+        target({ filePath: FILE, link: { href: 'mailto:a@b.de', text: 'Mail' } }),
+        actions(),
+      ),
+    )
+    expect(found).toEqual(expect.arrayContaining(['Open with default app', 'Copy link address']))
+    expect(found).not.toContain('Copy path')
+  })
+
+  it('wiki link opens through the wiki route', () => {
+    const openLink = vi.fn()
+    const items = buildEditorContextMenu(
+      target({ filePath: FILE, link: { href: 'Daily', text: '[[Daily]]', wiki: true } }),
+      actions({ openLink }),
+    )
+    run(find(items, 'link-open'))
+    expect(openLink).toHaveBeenCalledWith('Daily', true)
+  })
+
+  it('blocked links get copy entries but no Open', () => {
+    for (const href of ['javascript:alert(1)', './run.command', 'ftp://x/y']) {
+      const found = labels(
+        buildEditorContextMenu(
+          target({ filePath: FILE, link: { href, text: 'x' } }),
+          actions(),
+        ),
+      )
+      expect(found, href).toContain('Copy link address')
+      expect(found.filter((label) => label.startsWith('Open')), href).toEqual([])
+    }
+  })
+
+  it('uses translated labels when a translator is given', () => {
+    const t = (key: string, fallback: string) => (key === 'linkmenu.link.open_browser' ? 'Im Browser öffnen' : fallback)
+    const items = buildEditorContextMenu(
+      target({ link: { href: 'https://a.dev', text: 'A' } }),
+      actions({ t }),
+    )
+    expect('label' in items[0] && items[0].label).toBe('Im Browser öffnen')
+  })
+})
+
+describe('image menu per target kind', () => {
+  it('local image: open, reveal, path, copy image', () => {
+    const copyImage = vi.fn()
+    const revealPath = vi.fn()
+    const copy = vi.fn()
+    const items = buildEditorContextMenu(
+      target({ filePath: '/p/README.md', image: { src: 'asset://localhost/%2Fp%2Flogo.png' } }),
+      actions({ copyImage, revealPath, copy }),
+    )
+
+    expect(labels(items)).toEqual(
+      expect.arrayContaining(['Open image', 'Reveal in Finder', 'Copy image path', 'Copy image']),
+    )
+    run(find(items, 'image-reveal'))
+    expect(revealPath).toHaveBeenCalledWith('/p/logo.png')
+    run(find(items, 'image-copy-path'))
+    expect(copy).toHaveBeenCalledWith('/p/logo.png')
+    run(find(items, 'image-copy'))
+    expect(copyImage).toHaveBeenCalledWith('asset://localhost/%2Fp%2Flogo.png')
+  })
+
+  it('web image: browser open and address, no Finder entry', () => {
+    const found = labels(
+      buildEditorContextMenu(target({ image: { src: 'https://x.dev/a.png' } }), actions()),
+    )
+    expect(found).toEqual(expect.arrayContaining(['Open in browser', 'Copy image address']))
+    expect(found).not.toContain('Open image')
+  })
+
+  it('omits Copy image when the platform route is missing', () => {
+    const found = labels(
+      buildEditorContextMenu(target({ image: { src: './a.png' }, filePath: '/p/a.md' }), actions()),
+    )
+    expect(found).not.toContain('Copy image')
+  })
+})
+
+describe('selection and empty area', () => {
+  it('editable surface offers cut, paste and select all', () => {
+    const found = labels(
+      buildEditorContextMenu(target({ selection: 'x', editable: true }), actions({ selectAll: vi.fn() })),
+    )
+    expect(found).toEqual(expect.arrayContaining(['Cut', 'Copy', 'Paste', 'Select all']))
+  })
+
+  it('read-only surface offers copy, select all and search but no editing', () => {
+    const found = labels(
+      buildEditorContextMenu(
+        target({ selection: 'word', editable: false, inTable: true }),
+        actions({ selectAll: vi.fn() }),
+      ),
+    )
+    expect(found).toEqual(expect.arrayContaining(['Copy', 'Select all']))
+    expect(found.some((label) => label.startsWith('Find'))).toBe(true)
+    for (const editing of ['Cut', 'Paste', 'Paste as plain text', 'Bold', 'Turn into', 'Insert', 'Row above']) {
+      expect(found).not.toContain(editing)
+    }
+  })
+
+  it('empty read-only area still offers select all and find', () => {
+    const found = labels(
+      buildEditorContextMenu(target({ editable: false }), actions({ selectAll: vi.fn() })),
+    )
+    expect(found).toEqual(expect.arrayContaining(['Select all', 'Find in document']))
+    expect(found).not.toContain('Paste')
+  })
+
+  it('offers the relative path of the document next to the full path', () => {
+    const copy = vi.fn()
+    const items = buildEditorContextMenu(
+      target({ filePath: '/w/docs/a.md', rootPath: '/w' }),
+      actions({ copy }),
+    )
+    run(find(items, 'copy-relative-path'))
+    expect(copy).toHaveBeenCalledWith('docs/a.md')
+  })
+})
+
 describe('readEditorContextTarget', () => {
   it('detects links, images, code blocks, and table cells', () => {
     document.body.innerHTML = `
@@ -280,5 +478,16 @@ describe('readEditorContextTarget', () => {
 
     const image = readEditorContextTarget({ target: document.getElementById('pic') }, { selection: '' })
     expect(image.image?.src).toBe('/img/a.png')
+  })
+
+  it('knows editable from read-only surfaces and reads wiki and bare-link anchors', () => {
+    document.body.innerHTML = `
+      <div contenteditable="true"><p id="edit">text</p></div>
+      <article><p id="read">text <a id="wiki" href="#" data-mdviewy-wiki="Note#H">Note</a></p></article>
+    `
+    expect(readEditorContextTarget({ target: document.getElementById('edit') }, { selection: '' }).editable).toBe(true)
+    const read = readEditorContextTarget({ target: document.getElementById('wiki') }, { selection: '' })
+    expect(read.editable).toBe(false)
+    expect(read.link).toMatchObject({ href: 'Note#H', wiki: true })
   })
 })

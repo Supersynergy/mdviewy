@@ -30,7 +30,7 @@ export default function Releases({ releases, sidebarPages }: ReleasesProps) {
     ),
     zh: (
       <p>
-        以下是 mdviewy 的最新版本发布。点击每个版本可以查看详细的变更和更新内容。请仅从{' '}
+        以下是 MDMaster 的最新版本发布。点击每个版本可以查看详细的变更和更新内容。请仅从{' '}
         <HighlightLink href='https://github.com/Supersynergy/mdviewy/releases' target='_blank'>
           {' '}GitHub Release{' '}
         </HighlightLink>

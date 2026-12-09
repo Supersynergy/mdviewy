@@ -74,7 +74,7 @@ export const buildAiContextPack = (ctx: SmartFileContext, options: { hideCode?: 
   const folder = folderOf(ctx.path)
 
   return [
-    '# mdviewy AI Context',
+    '# MDMaster AI Context',
     '',
     `File: ${path}`,
     folder ? `Folder: ${folder}` : undefined,

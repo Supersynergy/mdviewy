@@ -5,7 +5,7 @@ Status: **NOT yet configured.** This is the #1 distribution blocker for 1.0.
 Today's release CI (`.github/workflows/tauri-release.yml`) signs only the **Tauri
 updater artifacts** (`TAURI_SIGNING_PRIVATE_KEY` / `TAURI_KEY_PASSWORD`). It does
 **not** Apple-code-sign or notarize, which is why the release notes still tell
-macOS users to run `xattr -cr mdviewy.app` to bypass Gatekeeper.
+macOS users to run `xattr -cr MDMaster.app` to bypass Gatekeeper.
 
 > Updater signing ≠ OS code signing. They are different keys and solve different
 > problems. We have the former, not the latter.
@@ -24,7 +24,7 @@ macOS users to run `xattr -cr mdviewy.app` to bypass Gatekeeper.
    - `APPLE_ID`, `APPLE_PASSWORD` (app-specific password), `APPLE_TEAM_ID`
    Tauri's bundler auto-notarizes when `APPLE_ID`/`APPLE_PASSWORD`/`APPLE_TEAM_ID`
    are present.
-4. Verify on a clean Mac: `spctl -a -vvv -t install mdviewy.app` → "accepted,
+4. Verify on a clean Mac: `spctl -a -vvv -t install MDMaster.app` → "accepted,
    source=Notarized Developer ID". App opens with **no** `xattr` step.
 5. Remove the `xattr -cr` instructions from README + the release-notes template
    in `tauri-release.yml` once verified.

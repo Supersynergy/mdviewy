@@ -151,6 +151,13 @@ const resolveActiveHeadingId = (params: {
   return currentId
 }
 
+type PreviewHeadingInfo = {
+  el: HTMLElement
+  depth: number
+  value: string
+  id: string
+}
+
 type TocViewProps = {
   variant?: 'sidebar' | 'editor'
 }
@@ -162,6 +169,7 @@ export const TocView = ({ variant = 'sidebar' }: TocViewProps) => {
   const [tocHeadings, setTocHeadings] = useState<IHeadingData[]>([])
   const wysiwygHeadingsRef = useRef<HeadingInfo[]>([])
   const sourceHeadingsRef = useRef<SourceHeadingInfo[]>([])
+  const previewHeadingsRef = useRef<PreviewHeadingInfo[]>([])
   const wysiwygScrollElRef = useRef<HTMLElement | null>(null)
   const [sourceScrollEl, setSourceScrollEl] = useState<HTMLElement | null>(null)
   const rafRef = useRef<number | null>(null)
@@ -203,6 +211,19 @@ export const TocView = ({ variant = 'sidebar' }: TocViewProps) => {
         headings: sourceHeadingsRef.current,
         scrollEl: sourceScrollEl,
         getCoords: (pos) => codemirrorView.cm.coordsAtPos(pos),
+      })
+    }
+
+    if (viewType === EditorViewType.PREVIEW) {
+      const heads = previewHeadingsRef.current
+      if (!heads.length) return null
+      return resolveActiveHeadingId({
+        headings: heads.map((h, idx) => ({ pos: idx, id: h.id })),
+        scrollEl: wysiwygScrollElRef.current,
+        getCoords: (idx) => {
+          const el = heads[idx]?.el
+          return el && el.isConnected ? { top: el.getBoundingClientRect().top } : null
+        },
       })
     }
 
@@ -261,6 +282,25 @@ export const TocView = ({ variant = 'sidebar' }: TocViewProps) => {
         if (idx < 0) idx = 0
         const next = Math.min(Math.max(idx + delta, 0), heads.length - 1)
         jumpToSourceHeading(cm, heads[next].pos)
+        return
+      }
+
+      if (viewType === EditorViewType.PREVIEW) {
+        const heads = previewHeadingsRef.current
+        if (!heads.length) return
+        const curId = activeHeadingIdRef.current
+        let idx = heads.findIndex((h) => h.id === curId)
+        if (idx < 0) idx = 0
+        const next = Math.min(Math.max(idx + delta, 0), heads.length - 1)
+        const el = heads[next]?.el
+        if (el?.isConnected) {
+          const scrollEl = wysiwygScrollElRef.current
+          if (scrollEl) {
+            scrollToViewportTop(scrollEl, el.getBoundingClientRect().top)
+          } else {
+            el.scrollIntoView({ behavior: 'auto', block: 'start' })
+          }
+        }
       }
     }
 
@@ -344,6 +384,46 @@ export const TocView = ({ variant = 'sidebar' }: TocViewProps) => {
           return
         }
 
+        if (editorViewTypeMap.get(activeId) === EditorViewType.PREVIEW) {
+          setTimeout(() => {
+            const surface = document.querySelector('[data-mdviewy-active-editor="true"]')
+            const previewRoot = surface?.querySelector(
+              '[data-testid="github-markdown-preview"]',
+            ) as HTMLElement | null
+            if (!previewRoot) return
+            const nodes = Array.from(
+              previewRoot.querySelectorAll('h1, h2, h3, h4, h5, h6'),
+            ) as HTMLElement[]
+            const previewHeadings: PreviewHeadingInfo[] = nodes.map((el, index) => ({
+              el,
+              depth: Number(el.tagName.slice(1)) || 1,
+              value: (el.textContent || '').trim(),
+              id: el.id || `preview-heading-${index}`,
+            }))
+            previewHeadingsRef.current = previewHeadings
+            const headings: IHeadingData[] = previewHeadings.map((h) => ({
+              depth: h.depth,
+              value: h.value,
+              id: h.id,
+              htmlNode: h.el,
+              onClick: () => {
+                const scrollEl =
+                  wysiwygScrollElRef.current ||
+                  (document.querySelector('#editor-panel') as HTMLElement | null)
+                if (scrollEl) {
+                  scrollToViewportTop(scrollEl, h.el.getBoundingClientRect().top)
+                } else {
+                  h.el.scrollIntoView({ behavior: 'auto', block: 'start' })
+                }
+              },
+            }))
+            tocRef.current?.refreshByHeadings({ newHeadings: headings })
+            setTocHeadings(headings)
+            scheduleActiveHeadingUpdateRef.current()
+          }, 0)
+          return
+        }
+
         setTimeout(() => {
           tocRef.current?.refresh({
             newContainer: document.querySelector('#editor-panel') as HTMLElement,
@@ -379,6 +459,7 @@ export const TocView = ({ variant = 'sidebar' }: TocViewProps) => {
     // wipe stale state immediately
     wysiwygHeadingsRef.current = []
     sourceHeadingsRef.current = []
+    previewHeadingsRef.current = []
     setTocHeadings([])
     setActiveHeadingId(null)
 
@@ -391,7 +472,10 @@ export const TocView = ({ variant = 'sidebar' }: TocViewProps) => {
       const ed = useEditorStore.getState().getEditorDelegate(activeId)
       const cmReady = sourceCodeCodemirrorViewMap.get(activeId)
       const wysReady = ed?.manager?.view
-      if (wysReady || cmReady) {
+      const previewReady = document.querySelector(
+        '[data-mdviewy-active-editor="true"] [data-testid="github-markdown-preview"]',
+      )
+      if (wysReady || cmReady || previewReady) {
         useCommandStore.getState().execute('app:toc_refresh')
         return
       }

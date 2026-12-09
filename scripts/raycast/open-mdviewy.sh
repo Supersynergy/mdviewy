@@ -2,18 +2,20 @@
 
 # Required parameters:
 # @raycast.schemaVersion 1
-# @raycast.title mdviewy
+# @raycast.title MDMaster
 # @raycast.mode silent
 
 # Optional parameters:
-# @raycast.icon /Applications/mdviewy.app/Contents/Resources/icon.icns
-# @raycast.packageName mdviewy
-# @raycast.description Open the local native mdviewy macOS app.
+# @raycast.icon /Applications/MDMaster.app/Contents/Resources/icon.icns
+# @raycast.packageName MDMaster
+# @raycast.description Open the local native MDMaster macOS app.
 
 set -euo pipefail
 
-PROJECT_APP="/Users/master/projects/mdviewy/target/release/bundle/macos/mdviewy.app"
-INSTALLED_APP="/Applications/mdviewy.app"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PROJECT_APP="$ROOT_DIR/target/release/bundle/macos/MDMaster.app"
+INSTALLED_APP="/Applications/MDMaster.app"
+[[ -d "$INSTALLED_APP" ]] || INSTALLED_APP="/Applications/mdviewy.app"
 
 activate_or_launch() {
   local app_path="$1"
@@ -33,6 +35,6 @@ if [[ -x "$INSTALLED_APP/Contents/MacOS/mdviewy" ]]; then
 elif [[ -x "$PROJECT_APP/Contents/MacOS/mdviewy" ]]; then
   activate_or_launch "$PROJECT_APP"
 else
-  echo "mdviewy.app not found. Build it with: yarn workspace @mdviewy/desktop tauri:build"
+  echo "MDMaster.app not found. Build it with: yarn workspace @mdviewy/desktop tauri:build"
   exit 1
 fi

@@ -3,21 +3,21 @@ import { normalizeOpenedPath, parseOpenedEvent, parseOpenedPaths } from './opene
 
 describe('openedPaths helpers', () => {
   it('normalizes Finder file URLs into real markdown paths', () => {
-    expect(normalizeOpenedPath('file:///Users/master/My%20Docs/readme.md')).toBe(
-      '/Users/master/My Docs/readme.md',
+    expect(normalizeOpenedPath('file:///Users/demo/My%20Docs/readme.md')).toBe(
+      '/Users/demo/My Docs/readme.md',
     )
   })
 
   it('keeps plus signs significant in file names', () => {
-    expect(normalizeOpenedPath('file:///Users/master/C%2B%2B+notes.md')).toBe(
-      '/Users/master/C+++notes.md',
+    expect(normalizeOpenedPath('file:///Users/demo/C%2B%2B+notes.md')).toBe(
+      '/Users/demo/C+++notes.md',
     )
   })
 
   it('accepts the new native array payload without splitting commas in paths', () => {
-    expect(parseOpenedPaths(['/Users/master/a,b.md', '/Users/master/c d.md'])).toEqual([
-      '/Users/master/a,b.md',
-      '/Users/master/c d.md',
+    expect(parseOpenedPaths(['/Users/demo/a,b.md', '/Users/demo/c d.md'])).toEqual([
+      '/Users/demo/a,b.md',
+      '/Users/demo/c d.md',
     ])
   })
 
@@ -29,9 +29,9 @@ describe('openedPaths helpers', () => {
   })
 
   it('keeps compatibility with legacy comma-separated payloads', () => {
-    expect(parseOpenedPaths('file:///Users/master/a.md, /Users/master/b.md,')).toEqual([
-      '/Users/master/a.md',
-      '/Users/master/b.md',
+    expect(parseOpenedPaths('file:///Users/demo/a.md, /Users/demo/b.md,')).toEqual([
+      '/Users/demo/a.md',
+      '/Users/demo/b.md',
     ])
   })
 

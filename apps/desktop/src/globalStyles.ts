@@ -353,17 +353,54 @@ export const GlobalStyles = createGlobalStyle`
     text-decoration-color: ${(props) => props.theme.accentColor} !important;
   }
 
-  /* Same affordance in the WYSIWYG editor: a link reads as a link, ⌘-click opens it. */
+  /* Reading surfaces: a plain click opens, so the whole link text shows it,
+     and a keyboard-focused link gets a ring. */
+  .markdown-body a:focus-visible,
+  [data-mdviewy-links] a:focus-visible {
+    outline: 2px solid ${(props) => props.theme.accentColor};
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+
+  .markdown-body a,
+  [data-mdviewy-links] a {
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  /* Editing surfaces keep the text cursor: a click places the caret and
+     Cmd/Ctrl+click opens. The pointer appears while the modifier is held. */
   .ProseMirror a {
     color: ${(props) => props.theme.accentColor};
     text-decoration: none;
     text-underline-offset: 3px;
     transition: text-decoration-color 140ms ease;
-    cursor: pointer;
+    cursor: text;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
   }
 
   .ProseMirror a:hover {
     text-decoration: underline;
+  }
+
+  html.mdviewy-mod-down .ProseMirror a,
+  .ProseMirror[data-mdviewy-link-hover] {
+    cursor: pointer;
+  }
+
+  html.mdviewy-mod-down .ProseMirror a:hover,
+  html.mdviewy-mod-down .cm-mdviewy-link:hover {
+    text-decoration: underline solid;
+  }
+
+  html.mdviewy-mod-down .cm-mdviewy-link {
+    cursor: pointer;
+    color: ${(props) => props.theme.accentColor};
+  }
+
+  .cm-mdviewy-link {
+    text-decoration-color: ${(props) => props.theme.accentColor};
   }
 
   .markdown-body .mdviewy-page-break {

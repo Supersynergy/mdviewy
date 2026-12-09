@@ -1,12 +1,15 @@
 import { EVENT } from '@/constants'
-import { getFileObject, getSaveOpenedEditorEntries } from '@/helper/files'
+import { getFileObject } from '@/helper/files'
 import type { IFile } from '@/helper/filesys'
 import { checkUnsavedFiles } from '@/services/checkUnsavedFiles'
 import { useCommandStore, useEditorStateStore, useEditorStore } from '@/stores'
 import { memo, useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
-import { Tooltip } from 'zens'
+import { writeText } from '@tauri-apps/plugin-clipboard-manager'
+import { revealItemInDir } from '@tauri-apps/plugin-opener'
+import { buildPathMenuItems } from '@/helper/pathMenuItems'
+import { toast, Tooltip } from 'zens'
 import { MfIconButton } from '../ui-v2/Button'
 import { showContextMenu } from '../ui-v2/ContextMenu'
 import { EditorAreaHeader } from './EditorAreaHeader'
@@ -100,11 +103,7 @@ const EditorAreaTabs = memo(() => {
           if (
             checkUnsavedFiles({
               fileIds: [activeId],
-              onSaveAndClose: async () => {
-                const saveHandler = getSaveOpenedEditorEntries(activeId)
-                await saveHandler?.()
-                close(undefined, activeId)
-              },
+              onSaveAndClose: () => close(undefined, activeId),
               onUnsavedAndClose: () => {
                 close(undefined, activeId)
               },
@@ -155,11 +154,7 @@ const EditorAreaTabs = memo(() => {
             if (
               checkUnsavedFiles({
                 fileIds: [id],
-                onSaveAndClose: async () => {
-                  const saveHandler = getSaveOpenedEditorEntries(id)
-                  await saveHandler?.()
-                  close(e, id)
-                },
+                onSaveAndClose: () => close(e, id),
                 onUnsavedAndClose: () => {
                   close(e, id)
                 },
@@ -173,10 +168,28 @@ const EditorAreaTabs = memo(() => {
           const handleContextMenu = (e: React.MouseEvent<HTMLElement, MouseEvent>) => {
             e.stopPropagation()
             e.preventDefault()
+            const pathItems = file.path
+              ? buildPathMenuItems({
+                  path: file.path,
+                  rootPath: useEditorStore.getState().getRootPath() || undefined,
+                  t: (key, fallback) => t(key, { defaultValue: fallback }),
+                  copy: (text) => {
+                    void writeText(text)
+                    toast.success(t('linkmenu.copied', { defaultValue: 'Copied' }))
+                  },
+                  reveal: (path) => {
+                    void revealItemInDir(path).catch(() =>
+                      toast.error(t('file.not_found', { defaultValue: 'File not found' })),
+                    )
+                  },
+                })
+              : []
             showContextMenu({
               x: e.clientX,
               y: e.clientY,
               items: [
+                ...pathItems,
+                ...(pathItems.length ? [{ type: 'divider' as const }] : []),
                 {
                   label: t('contextmenu.editor_tab.close'),
                   value: 'close',
@@ -184,11 +197,7 @@ const EditorAreaTabs = memo(() => {
                     if (
                       checkUnsavedFiles({
                         fileIds: [id],
-                        onSaveAndClose: async () => {
-                          const saveHandler = getSaveOpenedEditorEntries(id)
-                          await saveHandler?.()
-                          close(e, id)
-                        },
+                        onSaveAndClose: () => close(e, id),
                         onUnsavedAndClose: () => {
                           close(e, id)
                         },
@@ -207,13 +216,7 @@ const EditorAreaTabs = memo(() => {
                     if (
                       checkUnsavedFiles({
                         fileIds: otherIds,
-                        onSaveAndClose: async (hasUnsavedFileIds) => {
-                          const saves = hasUnsavedFileIds.map((otherId) =>
-                            getSaveOpenedEditorEntries(otherId),
-                          )
-                          await Promise.all(saves.map((saveHandler) => saveHandler?.()))
-                          delOtherOpenedFile(id)
-                        },
+                        onSaveAndClose: () => delOtherOpenedFile(id),
                         onUnsavedAndClose: () => {
                           delOtherOpenedFile(id)
                         },
@@ -231,13 +234,7 @@ const EditorAreaTabs = memo(() => {
                     if (
                       checkUnsavedFiles({
                         fileIds: opened,
-                        onSaveAndClose: async (hasUnsavedFileIds) => {
-                          const saves = hasUnsavedFileIds.map((otherId) =>
-                            getSaveOpenedEditorEntries(otherId),
-                          )
-                          await Promise.all(saves.map((saveHandler) => saveHandler?.()))
-                          delAllOpenedFile()
-                        },
+                        onSaveAndClose: () => delAllOpenedFile(),
                         onUnsavedAndClose: () => {
                           delAllOpenedFile()
                         },

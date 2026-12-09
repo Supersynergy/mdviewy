@@ -89,6 +89,7 @@ const CODE_EXTS: &[&str] = &[
     "html",
     "htm",
     "xhtml",
+    "svg",
     "handlebars",
     "hbs",
     "xml",
@@ -198,9 +199,13 @@ fn extension_of(file_name: &str) -> &str {
 
 pub fn get_file_type(file_name: &str) -> FileType {
     let ext = extension_of(file_name).to_lowercase();
-    let lower_name = file_name.to_lowercase();
+    let lower_name = file_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(file_name)
+        .to_ascii_lowercase();
 
-    if ext == "md" || ext == "markdown" {
+    if matches!(ext.as_str(), "md" | "markdown" | "mdown" | "mkdn" | "mkd") {
         FileType::Markdown
     } else if IMAGE_EXTS.contains(&ext.as_str()) {
         FileType::Image
@@ -214,8 +219,9 @@ pub fn get_file_type(file_name: &str) -> FileType {
         FileType::Code
     } else if PLAIN_TEXT_EXTS.contains(&ext.as_str())
         || matches!(
-            lower_name.rsplit(['/', '\\']).next().unwrap_or(""),
+            lower_name.as_str(),
             "dockerfile"
+                | "containerfile"
                 | "makefile"
                 | "gnumakefile"
                 | "cmakelists.txt"
@@ -230,6 +236,7 @@ pub fn get_file_type(file_name: &str) -> FileType {
                 | ".dockerignore"
                 | ".gitattributes"
                 | ".gitmodules"
+                | ".gitconfig"
                 | ".npmrc"
                 | ".editorconfig"
                 | ".env"
@@ -249,6 +256,9 @@ pub fn get_file_type(file_name: &str) -> FileType {
                 | "contributors"
                 | "notice"
         )
+        || [".env.", "dockerfile.", "containerfile."]
+            .iter()
+            .any(|prefix| lower_name.starts_with(prefix))
     {
         FileType::Txt
     } else {
@@ -312,6 +322,13 @@ mod tests {
         // case-insensitive extension matching
         assert_eq!(get_file_type("README.MD"), FileType::Markdown);
         assert_eq!(get_file_type("note.Markdown"), FileType::Markdown);
+        assert_eq!(get_file_type("dir/README.de.MDOWN"), FileType::Markdown);
+        assert_eq!(get_file_type(r"C:\dir\README.MKDN"), FileType::Markdown);
+        assert_eq!(get_file_type(".md"), FileType::Unknown);
+        assert_eq!(get_file_type(".env.production.local"), FileType::Txt);
+        assert_eq!(get_file_type("Containerfile.dev"), FileType::Txt);
+        assert_eq!(get_file_type(".gitconfig"), FileType::Txt);
+        assert_eq!(get_file_type("out.svg"), FileType::Code);
         assert_eq!(get_file_type("PHOTO.PNG"), FileType::Image);
         assert_eq!(get_file_type("data.JSON"), FileType::Json);
         assert_eq!(get_file_type("log.TXT"), FileType::Txt);

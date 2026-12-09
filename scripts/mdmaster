@@ -1,0 +1,61 @@
+#!/bin/sh
+# MDMaster CLI (with mdviewy alias) — open files/folders in MDMaster.app.
+#
+# Usage:
+#   mdmaster <path> [more paths...]   open files or a folder workspace
+#   mdmaster .                        open current folder as workspace
+#   mdmaster mdmaster://open?path=/x  open via deep link
+#
+# Prefers launching the app binary directly so argv paths (including filenames
+# with leading or trailing spaces) reach the app intact; falls back to `open -a`.
+set -eu
+
+APP=/Applications/MDMaster.app
+[ -d "$APP" ] || APP=/Applications/mdviewy.app
+BIN="$APP/Contents/MacOS/mdviewy"
+CMD_NAME=$(basename "$0")
+
+if [ $# -eq 0 ]; then
+  echo "usage: $CMD_NAME <path|mdmaster://url|mdviewy://url> [...]" >&2
+  exit 2
+fi
+
+# Resolve relative paths now — the app process may start with a different cwd.
+# Rotate "$@": shift each original off the front, append its resolved form to
+# the back — paths with spaces (including leading/trailing spaces) stay intact.
+input_args="$#"
+while [ "$input_args" -gt 0 ]; do
+  input_args=$((input_args - 1))
+  a=$1
+  shift
+  case "$a" in
+    -*)
+      echo "$CMD_NAME: ignoring flag '$a'" >&2
+      ;;
+    mdmaster://*|mdviewy://*|file://*|/*)
+      set -- "$@" "$a"
+      ;;
+    *)
+      dir=$(dirname -- "$a")
+      base=$(basename -- "$a")
+      if [ -d "$dir" ]; then
+        set -- "$@" "$(cd "$dir" && pwd)/$base"
+      else
+        set -- "$@" "$a"
+      fi
+      ;;
+  esac
+done
+
+if [ $# -eq 0 ]; then
+  exit 0
+fi
+
+if [ -x "$BIN" ]; then
+  "$BIN" "$@" >/dev/null 2>&1 &
+elif [ -d "$APP" ]; then
+  open -a "$APP" "$@"
+else
+  echo "$CMD_NAME: app not found at $APP" >&2
+  exit 1
+fi

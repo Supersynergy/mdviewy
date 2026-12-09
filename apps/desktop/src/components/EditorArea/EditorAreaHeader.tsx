@@ -1,4 +1,4 @@
-import { getFileObject, getSaveOpenedEditorEntries } from '@/helper/files'
+import { getFileObject } from '@/helper/files'
 import { checkUnsavedFiles } from '@/services/checkUnsavedFiles'
 import { addEmptyEditorTab } from '@/services/editor-file'
 import { useCommandStore, useEditorStore } from '@/stores'
@@ -29,13 +29,7 @@ export const EditorAreaHeader = memo(() => {
             if (
               checkUnsavedFiles({
                 fileIds: opened,
-                onSaveAndClose: async (hasUnsavedFileIds) => {
-                  const saves = hasUnsavedFileIds.map((otherId) =>
-                    getSaveOpenedEditorEntries(otherId),
-                  )
-                  await Promise.all(saves.map((saveHandler) => saveHandler?.()))
-                  delAllOpenedFile()
-                },
+                onSaveAndClose: () => delAllOpenedFile(),
                 onUnsavedAndClose: () => {
                   delAllOpenedFile()
                 },

@@ -18,6 +18,11 @@ describe('test helper/filesys ', () => {
     expect(isMdFile(macPath)).toBe(true)
     expect(isMdFile(winPath)).toBe(true)
     expect(isMdFile(otherPath)).toBe(false)
+    for (const suffix of ['MD', 'MARKDOWN', 'MDOWN', 'MKDN', 'MKD']) {
+      expect(isMdFile(`/path.to/notes.${suffix}`)).toBe(true)
+    }
+    expect(isMdFile('/path/to/.md')).toBe(false)
+    expect(isMdFile('/path/to/notes.mdx')).toBe(false)
   })
 
   it('getFolderPathFromPath', () => {

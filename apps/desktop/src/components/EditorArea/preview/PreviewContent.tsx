@@ -3,6 +3,7 @@ import { FileType } from '@/helper/fileTypeHandler'
 import { ImagePreview } from './ImagePreview'
 import { PdfPreview } from './PdfPreview'
 import { RtfPreview } from './RtfPreview'
+import { showPreviewContextMenu } from '../previewContextMenu'
 
 const PreviewContainer = styled.div`
   display: flex;
@@ -35,5 +36,9 @@ export function PreviewContent({ type, filePath, active }: PreviewContentProps) 
     }
   }
 
-  return <PreviewContainer>{renderContent()}</PreviewContainer>
+  return (
+    <PreviewContainer onContextMenu={(event) => void showPreviewContextMenu(event, filePath)}>
+      {renderContent()}
+    </PreviewContainer>
+  )
 }

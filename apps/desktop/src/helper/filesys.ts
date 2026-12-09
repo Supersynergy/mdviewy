@@ -21,6 +21,7 @@ interface FileEntry {
 export interface IFile extends FileEntry {
   id: string
   content?: string
+  verifiedText?: boolean
 }
 
 export enum FileResultCode {
@@ -29,6 +30,7 @@ export enum FileResultCode {
   PermissionDenied = 'PermissionDenied',
   InvalidPath = 'InvalidPath',
   TooLarge = 'TooLarge',
+  InvalidText = 'InvalidText',
   UnknownError = 'UnknownError',
 }
 
@@ -101,10 +103,16 @@ export const readDirectory = async (folderPath: string): Promise<IFile[]> => {
   ]
 }
 
-export function isMdFile(fileName?: string) {
-  if (!fileName) return false
+export const MARKDOWN_EXTENSIONS: ReadonlySet<string> = new Set(['md', 'markdown', 'mdown', 'mkdn', 'mkd'])
 
-  return fileName.endsWith('.md')
+export function getFileExtension(path: string): string {
+  const name = path.split(/[\\/]/).pop() ?? ''
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+export function isMdFile(fileName?: string) {
+  return MARKDOWN_EXTENSIONS.has(getFileExtension(fileName ?? ''))
 }
 
 export function getFileNameFromPath(filePath: string) {

@@ -9,11 +9,11 @@ import {
 
 describe('findPathCandidates', () => {
   it('finds absolute, home, and relative paths in prose', () => {
-    const text = 'Siehe /Users/max/notes/a.md und ~/BASE/data/x.csv sowie ./docs/SPEC.md.'
+    const text = 'Siehe /Users/max/notes/a.md und ~/docs/data/x.csv sowie ./docs/SPEC.md.'
 
     expect(findPathCandidates(text)).toEqual([
       '/Users/max/notes/a.md',
-      '~/BASE/data/x.csv',
+      '~/docs/data/x.csv',
       './docs/SPEC.md',
     ])
   })

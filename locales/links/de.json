@@ -1,0 +1,43 @@
+{
+  "linkmenu": {
+    "open": "Öffnen",
+    "reveal": "Im Finder zeigen",
+    "copied": "Kopiert",
+    "copy_image_failed": "Das Bild konnte nicht kopiert werden",
+    "cut": "Ausschneiden",
+    "copy": "Kopieren",
+    "paste": "Einsetzen",
+    "paste_plain": "Als reinen Text einsetzen",
+    "select_all": "Alles auswählen",
+    "find": "Im Dokument suchen",
+    "find_selection": "„{{text}}“ suchen",
+    "copy_path": "Pfad kopieren",
+    "copy_relative_path": "Relativen Pfad kopieren",
+    "copy_file_path": "Dateipfad kopieren",
+    "link": {
+      "open_browser": "Im Browser öffnen",
+      "open_default": "Mit Standard-App öffnen",
+      "open_in_app": "In MDMaster öffnen",
+      "go_to_heading": "Zur Überschrift springen",
+      "copy_address": "Link-Adresse kopieren",
+      "copy_markdown": "Als Markdown-Link kopieren",
+      "copy_text": "Link-Text kopieren"
+    },
+    "image": {
+      "open": "Bild öffnen",
+      "copy_path": "Bildpfad kopieren",
+      "copy_address": "Bildadresse kopieren",
+      "copy": "Bild kopieren"
+    }
+  },
+  "link": {
+    "hint_open": "{{key}}+Klick zum Öffnen",
+    "not_found": "Datei nicht gefunden: {{path}}",
+    "blocked_exec": "Nicht geöffnet: {{name}} würde beim Öffnen ausgeführt",
+    "blocked_scheme": "Nicht geöffnet: {{href}} ist eine Linkart, die MDMaster nicht öffnet",
+    "blocked_remote": "Nicht geöffnet: {{href}} verweist auf einen anderen Rechner",
+    "no_document": "Das Dokument zuerst speichern: {{href}} ist relativ zu seinem Ordner",
+    "anchor_missing": "Keine Überschrift „{{anchor}}“ in diesem Dokument",
+    "open_failed": "{{target}} konnte nicht geöffnet werden"
+  }
+}

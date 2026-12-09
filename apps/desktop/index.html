@@ -4,26 +4,28 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/src/assets/logo.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>mdviewy</title>
+    <title>MDMaster</title>
     <style>
-      /* Pre-React skeleton: paints instantly before any JS executes.
-         Removed by main.tsx once React mounts (CSS-only, no JS needed —
-         `#root:not(:empty)` matches as soon as React commits its first node).
-         Kept as one centered mark (not a fake app-chrome mock) so it lines
-         up exactly with main.tsx's FallbackSpinner — same icon, same spot,
-         no visible jump if a Suspense boundary also fires right after. */
+      /* Kept outside React so even a missing entry asset has a recovery path. */
       html, body { margin: 0; padding: 0; height: 100%; background: #fafafa; color: #1f2329; -webkit-font-smoothing: antialiased; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif; }
       body.dark { background: #1e1f22; color: #d8dade; }
       #mdf-skeleton { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
       #mdf-skeleton .logo { width: 176px; height: 176px; animation: mdf-pulse 1.4s ease-in-out infinite; }
       @keyframes mdf-pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.55; transform: scale(0.92); } }
-      #root:not(:empty) ~ #mdf-skeleton { display: none; }
+      #startup-recovery { position: fixed; inset: 0; z-index: 10000; box-sizing: border-box; visibility: hidden; display: grid; place-items: center; overflow: auto; padding: 24px; background: #0d2026; color: #f7fbfa; text-align: center; }
+      #startup-recovery > div { max-width: 480px; }
+      #startup-recovery a { display: inline-block; margin: 8px 4px 0; padding: 10px 16px; border-radius: 8px; background: #70d4c5; color: #0d2c35; font-weight: 700; }
+      html:not([data-startup]) #startup-recovery { animation: startup-reveal 0s linear 12s forwards; }
+      @keyframes startup-reveal { to { visibility: visible; } }
+      html[data-startup='failed'] #startup-recovery { visibility: visible; }
+      html[data-startup='failed'] #mdf-skeleton, html[data-startup='ready'] #mdf-skeleton, html[data-startup='ready'] #startup-recovery { display: none; }
+      @media (prefers-reduced-motion: reduce) { #mdf-skeleton .logo { animation: none; } }
     </style>
   </head>
   <body>
     <div id="root"></div>
     <div id="mdf-skeleton" aria-hidden="true">
-      <svg class="logo" viewBox="0 0 1024 1024" role="img" aria-label="mdviewy">
+      <svg class="logo" viewBox="0 0 1024 1024" role="img" aria-label="MDMaster">
         <defs>
           <linearGradient id="tile-boot" x1="120" y1="70" x2="900" y2="960" gradientUnits="userSpaceOnUse">
             <stop offset="0" stop-color="#0D2C35"/>
@@ -50,6 +52,14 @@
         <path fill="#0D6D70" d="m411 700 36-36 65 65 65-65 36 36-101 101-101-101Z"/>
       </svg>
     </div>
-    <script type="module" src="/src/main.tsx"></script>
+    <main id="startup-recovery">
+      <div>
+        <h1>MDMaster couldn’t finish starting</h1>
+        <p>Reload, or start without restoring the last workspace, custom themes or panel layout. Your saved files and preferences are kept.</p>
+        <a href="./">Reload</a>
+        <a href="?mdviewy-safe=1">Start safely</a>
+      </div>
+    </main>
+    <script type="module" src="/src/boot/entry.ts"></script>
   </body>
 </html>

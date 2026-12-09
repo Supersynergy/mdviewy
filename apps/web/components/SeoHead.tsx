@@ -13,7 +13,7 @@ export default function SeoHead({
   children,
   description = 'A calm, fast, local-first Markdown workspace.',
   image = 'https://raw.githubusercontent.com/Supersynergy/mdviewy/main/public/logo.png',
-  title = 'mdviewy',
+  title = 'MDMaster',
   url = 'https://github.com/Supersynergy/mdviewy',
 }: React.PropsWithChildren<SeoHeadProps>) {
   return (
@@ -36,7 +36,7 @@ export default function SeoHead({
       <meta property="og:image:height" content="652" />
       <meta property="og:image:width" content="652" />
       <meta property="og:description" content={description} />
-      <meta property="og:site_name" content="mdviewy" />
+      <meta property="og:site_name" content="MDMaster" />
 
       {children}
 

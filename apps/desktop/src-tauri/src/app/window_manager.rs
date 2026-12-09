@@ -98,7 +98,7 @@ pub fn create_new_window(_app: AppHandle, path: Option<String>) -> Result<String
         let new_win =
             WebviewWindowBuilder::new(&_app, window_label, WebviewUrl::App("index.html".into()))
                 .initialization_script(initialization_script)
-                .title("mdviewy")
+                .title("MDMaster")
                 .resizable(true)
                 .fullscreen(false)
                 .theme(Some(theme))

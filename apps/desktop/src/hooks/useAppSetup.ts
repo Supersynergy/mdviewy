@@ -1,7 +1,7 @@
-import useAiChatStore from '@/extensions/ai/useAiChatStore'
+import { drainOpenPaths, isSafeStart } from '@/boot/recovery'
 import bus from '@/helper/eventBus'
 import { loadLocalThemeCss } from '@/helper/extensions'
-import { getFileObject, getFileObjectByPath, getSaveOpenedEditorEntries } from '@/helper/files'
+import { getFileObject, getFileObjectByPath } from '@/helper/files'
 import { readDirectory } from '@/helper/filesys'
 import { logger } from '@/helper/logger'
 import { parseOpenedEvent, parseOpenedPaths } from '@/helper/openedPaths'
@@ -11,16 +11,13 @@ import { checkUnsavedFiles } from '@/services/checkUnsavedFiles'
 import { handleOpenedPaths } from '@/services/openPaths'
 import { currentWindow } from '@/services/windows'
 import { useCommandStore, useEditorStore } from '@/stores'
-import useAppSettingStore from '@/stores/useAppSettingStore'
 import type { DocumentInfo, WorkspaceInfo } from '@/stores/useOpenedCacheStore'
 import useOpenedCacheStore from '@/stores/useOpenedCacheStore'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { invoke } from '@tauri-apps/api/core'
-import { emit } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { LazyStore } from '@tauri-apps/plugin-store'
 import { useCallback, useEffect } from 'react'
-import { toast } from 'zens'
 import { useGlobalKeyboard, useGlobalOSInfo } from '.'
 import __MDVIEWY__ from '../context'
 import { isArray } from '../helper'
@@ -55,27 +52,24 @@ async function appThemeExtensionsSetup(curTheme: string) {
     useThemeStore.getState().setCurThemeByName(curTheme)
   }
 
-  const localThemes = await invoke<LocalTheme[]>('load_local_themes')
-  if (localThemes.length > 0) {
-    const cssContents = localThemes.map((t) => t.css_content)
-    loadLocalThemeCss(cssContents)
+  try {
+    const localThemes = await invoke<LocalTheme[]>('load_local_themes')
+    if (localThemes.length > 0) loadLocalThemeCss(localThemes.map((theme) => theme.css_content))
+  } catch (error) {
+    logger.warn('Local theme styles could not be loaded', error)
   }
 
-  invoke<Record<string, any>>('load_themes').then((res) => {
-    if (isArray(res)) {
+  const themes = await invoke<unknown>('load_themes')
+  if (isArray(themes)) {
+    for (const extension of themes) {
       try {
-        res.map((extension) => {
-          useExtensionsManagerStore.getState().loadExtension(extension)
-        })
+        useExtensionsManagerStore.getState().loadExtension(extension)
       } catch (error) {
-        toast.error(`Failed to load extensions: ${error}`)
-      } finally {
-        useThemeStore.getState().setCurThemeByName(curTheme)
+        logger.warn('Theme extension could not be loaded', error)
       }
-    } else {
-      useThemeStore.getState().setCurThemeByName(curTheme)
     }
-  })
+  }
+  useThemeStore.getState().setCurThemeByName(curTheme)
 }
 
 let openedPathIngress = Promise.resolve(false)
@@ -84,8 +78,19 @@ function consumeOpenedPathIngress(eventPaths: string[] = []) {
   const task = openedPathIngress.then(async () => {
     const injectedPaths = parseOpenedPaths(window.openedUrls)
     window.openedUrls = null
-    const queuedPaths = await invoke<string[]>('take_opened_paths').catch(() => [])
-    const openedPaths = Array.from(new Set([...eventPaths, ...injectedPaths, ...queuedPaths]))
+    const knownPaths = new Set([...eventPaths, ...injectedPaths])
+    const queuedPaths = await drainOpenPaths(invoke<string[]>('take_opened_paths'), (latePaths) => {
+      const remaining = [...new Set(latePaths)].filter((path) => !knownPaths.has(path))
+      if (remaining.length === 0) return
+      openedPathIngress = openedPathIngress.then(async () => {
+        await handleOpenedPaths(remaining)
+        return true
+      }).catch((error) => {
+        logger.error('Failed to open delayed native paths', error)
+        return false
+      })
+    })
+    const openedPaths = [...new Set([...knownPaths, ...queuedPaths])]
     if (openedPaths.length === 0) return false
 
     await handleOpenedPaths(openedPaths)
@@ -102,81 +107,72 @@ function consumeOpenedPathIngress(eventPaths: string[] = []) {
 // Rust calls this fixed, tiny bridge for warm Finder opens. Tauri events and
 // the Rust queue remain fallbacks, but the primary path no longer depends on a
 // focus/listener race inside React's effect lifecycle.
-window.__mdviewyOpenPaths = (paths) => {
-  void consumeOpenedPathIngress(parseOpenedPaths(paths)).then((consumed) => {
-    if (consumed) currentWindow.setFocus()
-  })
+const consumeAndFocus = async (paths: string[]) => {
+  try {
+    if (await consumeOpenedPathIngress(paths)) await currentWindow.setFocus()
+  } catch (error) {
+    logger.debug('Opened paths could not be consumed or focused', error)
+  }
 }
+window.__mdviewyOpenPaths = (paths) => { void consumeAndFocus(parseOpenedPaths(paths)) }
 
-async function appWorkspaceSetup() {
+async function appWorkspaceSetup(safeStart: boolean) {
   const { setRecentWorkspaces, setRecentDocuments } = useOpenedCacheStore.getState()
   const { setFolderData, addOpenedFile, setActiveId } = useEditorStore.getState()
-  logger.debug('=== appWorkspaceSetup: Checking window.openedUrls ===')
-  logger.debug('window.openedUrls', window.openedUrls)
 
-  try {
-    const cacheStore = await new LazyStore('.mdviewy_workspaces.dat')
+  // Finder/CLI opens are not workspace restoration, even in safe mode. Do
+  // not leave them behind a read of optional recent-workspace metadata.
+  const explicitlyOpened = await consumeOpenedPathIngress()
+  const { opened, activeId, getRootPath } = useEditorStore.getState()
+  const rootPath = getRootPath()
+  const { recent_workspaces, recent_documents } = await invoke<{
+    recent_workspaces: WorkspaceInfo[]
+    recent_documents?: DocumentInfo[]
+  }>('get_opened_cache')
+  const recentWorkspaces = Array.isArray(recent_workspaces) ? recent_workspaces : []
+  setRecentWorkspaces(recentWorkspaces)
+  setRecentDocuments(Array.isArray(recent_documents) ? recent_documents : [])
 
-    const getOpenedCacheRes = await invoke<{
-      recent_workspaces: WorkspaceInfo[]
-      recent_documents?: DocumentInfo[]
-    }>('get_opened_cache')
-    const recentWorkspaces = getOpenedCacheRes.recent_workspaces
-    setRecentWorkspaces(recentWorkspaces)
-    setRecentDocuments(getOpenedCacheRes.recent_documents ?? [])
+  const workspace = recentWorkspaces[0]?.path
+  if (safeStart || explicitlyOpened || opened.length > 0 || rootPath || !workspace) return
 
-    if (await consumeOpenedPathIngress()) return
-
-    if (recentWorkspaces.length > 0) {
-      const targetWorkspacePath = recentWorkspaces[0].path
-      const cacheStoreInitPromises = Promise.all([
-        cacheStore.get<{
-          openedFilePaths: string[]
-          activeFilePath: string
-        }>(targetWorkspacePath),
-      ])
-      const cacheStoreInitPromisesRes = await cacheStoreInitPromises
-      await readDirectory(targetWorkspacePath).then((res) => {
-        setFolderData(res)
-        const { openedFilePaths, activeFilePath } = cacheStoreInitPromisesRes[0] || {}
-
-        if (activeFilePath) {
-          const activeFile = getFileObjectByPath(activeFilePath)
-          if (activeFile) {
-            setActiveId(activeFile.id)
-            addOpenedFile(activeFile.id)
-          }
-        }
-
-        if (openedFilePaths) {
-          openedFilePaths.forEach((path) => {
-            const cur = getFileObjectByPath(path)
-            if (cur) {
-              addOpenedFile(cur.id)
-            }
-          })
-        }
-
-        useEditorStore.subscribe((state) => {
-          const rootPath = state.getRootPath()
-          if (rootPath) {
-            const openedFiles = state.opened.map((fileId) => {
-              const file = getFileObject(fileId)
-              return file.path
-            })
-
-            cacheStore.set(rootPath, {
-              openedFilePaths: openedFiles,
-              activeFilePath: state.activeId ? getFileObject(state.activeId)?.path : '',
-            })
-            cacheStore.save()
-          }
-        })
-      })
-    }
-  } catch (error) {
-    logger.error('Failed to load workspace', error)
+  const cacheStore = new LazyStore('.mdviewy_workspaces.dat')
+  const [cached, files] = await Promise.all([
+    cacheStore.get<{ openedFilePaths?: string[]; activeFilePath?: string }>(workspace)
+      .catch((error) => { logger.warn('Workspace tabs could not be restored', error) }),
+    readDirectory(workspace),
+  ])
+  // An open in Finder or via the UI may have finished while the old folder
+  // was being scanned. Restoring startup state must not replace that work.
+  const current = useEditorStore.getState()
+  if (current.opened !== opened || current.activeId !== activeId || current.getRootPath() !== rootPath) return
+  setFolderData(files)
+  const active = typeof cached?.activeFilePath === 'string' && getFileObjectByPath(cached.activeFilePath)
+  if (active) {
+    setActiveId(active.id)
+    addOpenedFile(active.id)
   }
+  if (Array.isArray(cached?.openedFilePaths)) {
+    for (const path of cached.openedFilePaths) {
+      const file = typeof path === 'string' && getFileObjectByPath(path)
+      if (file) addOpenedFile(file.id)
+    }
+  }
+
+  useEditorStore.subscribe((state) => {
+    const path = state.getRootPath()
+    if (!path) return
+    const openedFilePaths = state.opened.flatMap((id) => {
+      const file = getFileObject(id)
+      return file ? [file.path] : []
+    })
+    void cacheStore.set(path, {
+      openedFilePaths,
+      activeFilePath: state.activeId ? getFileObject(state.activeId)?.path : '',
+    }).then(() => cacheStore.save()).catch((error) => {
+      logger.warn('Workspace tabs could not be saved', error)
+    })
+  })
 }
 
 const listener = (event: MessageEvent) => {
@@ -193,29 +189,22 @@ const listener = (event: MessageEvent) => {
   }
 }
 
-const useMainStoreSetup = () => {
-  useAppSettingStore()
-  useAiChatStore()
-}
-
 const appSetup = onceAsync(async function () {
-  // CRITICAL PATH — minimum work to render the shell correctly.
-  // Goal: first paint in <1s. Everything else is deferred to idle time.
-  useMainStoreSetup()
+  const safeStart = isSafeStart()
+  const settings = await appSettingStoreSetup().catch((error) => {
+    logger.warn('Settings unavailable; starting with defaults', error)
+    return undefined
+  })
 
-  const settingData = await appSettingStoreSetup()
-
-  window.removeEventListener('message', listener)
   window.addEventListener('message', listener)
+  await i18nInit({ lng: typeof settings?.language === 'string' ? settings.language : undefined })
 
-  // i18n and theme are required before first paint (visible flash otherwise).
-  i18nInit({ lng: settingData.language })
-  appThemeExtensionsSetup(settingData.theme)
-
-  // Initialize zoom level — required before paint.
-  if (settingData.webview_zoom) {
-    const webview = getCurrentWebview()
-    webview.setZoom(Number(settingData.webview_zoom))
+  if (!safeStart && typeof settings?.theme === 'string') {
+    void appThemeExtensionsSetup(settings.theme).catch((error) => logger.warn('Theme setup failed', error))
+  }
+  const zoom = Number(settings?.webview_zoom)
+  if (!safeStart && Number.isFinite(zoom) && zoom > 0) {
+    void getCurrentWebview().setZoom(zoom).catch((error) => logger.warn('Could not apply webview zoom', error))
   }
 
   // DEFERRED — run after the shell has painted. Schedule via requestIdleCallback
@@ -227,7 +216,7 @@ const appSetup = onceAsync(async function () {
   }
 
   schedule(() => {
-    appWorkspaceSetup().catch((e) => logger.error('appWorkspaceSetup deferred failed', e))
+    void appWorkspaceSetup(safeStart).catch((error) => logger.warn('Workspace startup failed', error))
   })
 
   // Pre-warm the WYSIWYG editor delegate during idle time. First md-file-open
@@ -248,7 +237,7 @@ const appSetup = onceAsync(async function () {
     }
   })
 
-  return settingData
+  return null
 })
 
 const useFontfamilySetup = () => {
@@ -275,11 +264,7 @@ const useAppSetup = () => {
       if (
         checkUnsavedFiles({
           fileIds: openedIds,
-          onSaveAndClose: async (hasUnsavedFileIds) => {
-            const saves = hasUnsavedFileIds.map((otherId) => getSaveOpenedEditorEntries(otherId))
-            await Promise.all(saves.map((saveHandler) => saveHandler?.()))
-            handleCloseWindow()
-          },
+          onSaveAndClose: handleCloseWindow,
           onUnsavedAndClose: () => {
             handleCloseWindow()
           },
@@ -293,8 +278,8 @@ const useAppSetup = () => {
       }
     })
 
-    const settingDataUpdate = currentWindow.listen('app_conf_change', async () => {
-      appSettingStoreSetup()
+    const settingDataUpdate = currentWindow.listen('app_conf_change', () => {
+      void appSettingStoreSetup().catch((error) => logger.warn('Settings update failed', error))
     })
 
     const unListenMenu = currentWindow.listen<string>('native:menu', ({ payload }) => {
@@ -305,32 +290,26 @@ const useAppSetup = () => {
       else bus.emit(payload)
     })
 
-    const consumeAndFocus = async (event?: unknown) => {
-      // Warm macOS opens already contain the authoritative path list. Consume
-      // that payload directly instead of relying only on a shared one-shot
-      // queue that a concurrent focus event may drain first.
-      if (await consumeOpenedPathIngress(parseOpenedEvent(event))) currentWindow.setFocus()
+    const onOpenOrFocus = (event: unknown) => {
+      // Warm macOS opens carry the authoritative paths even if a concurrent
+      // focus event drains the shared queue first.
+      void consumeAndFocus(parseOpenedEvent(event))
     }
-    const unListenOpenedUrls = currentWindow.listen('opened-urls', consumeAndFocus)
-    const unListenWindowFocus = currentWindow.listen('tauri://focus', consumeAndFocus)
-    window.addEventListener('mdviewy-opened-urls', consumeAndFocus)
-    window.addEventListener('focus', consumeAndFocus)
+    const unListenOpenedUrls = currentWindow.listen('opened-urls', onOpenOrFocus)
+    const unListenWindowFocus = currentWindow.listen('tauri://focus', onOpenOrFocus)
+    window.addEventListener('mdviewy-opened-urls', onOpenOrFocus)
+    window.addEventListener('focus', onOpenOrFocus)
 
-    // Webview liveness heartbeat — the Rust watchdog reloads (then restarts)
-    // a window whose renderer died, instead of leaving a white window up.
-    const heartbeat = setInterval(() => {
-      void emit('mdviewy:heartbeat', currentWindow.label)
-    }, 10_000)
-
+    // Attach rejection handlers immediately, not only when the effect cleans up.
+    const listeners = [unListenMenu, closeRequest, unListenOpenedUrls, unListenWindowFocus, settingDataUpdate]
+      .map((registration) => registration.catch((error) => logger.warn('Native event registration failed', error)))
     return () => {
-      clearInterval(heartbeat)
-      unListenMenu.then((fn) => fn())
-      closeRequest.then((fn) => fn())
-      unListenOpenedUrls.then((fn) => fn())
-      unListenWindowFocus.then((fn) => fn())
-      window.removeEventListener('mdviewy-opened-urls', consumeAndFocus)
-      window.removeEventListener('focus', consumeAndFocus)
-      settingDataUpdate.then((fn) => fn())
+      for (const registration of listeners) {
+        void registration.then((unlisten) => unlisten?.())
+          .catch((error) => logger.debug('Native event cleanup failed', error))
+      }
+      window.removeEventListener('mdviewy-opened-urls', onOpenOrFocus)
+      window.removeEventListener('focus', onOpenOrFocus)
     }
   }, [])
 

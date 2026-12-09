@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
   <dict>
+    <key>CFBundleDisplayName</key>
+    <string>MDMaster</string>
+    <!-- This macOS override must stay in sync with the Tauri file associations. -->
     <key>CFBundleDocumentTypes</key>
     <array>
       <dict>
@@ -27,6 +30,9 @@
         <array>
           <string>md</string>
           <string>markdown</string>
+          <string>mdown</string>
+          <string>mkdn</string>
+          <string>mkd</string>
           <string>json</string>
           <string>txt</string>
           <string>text</string>

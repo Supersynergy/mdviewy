@@ -547,7 +547,7 @@ public final class EditorActivity extends Activity {
                 boolean ownWrite = uri.toString().equals(draft.getString("pendingUri", ""))
                         && actual.equals(draft.getString("pendingHash", ""));
                 if (!actual.equals(expected) && !ownWrite)
-                    throw new IOException("The file changed outside mdviewy. Use Save as to keep both versions.");
+                    throw new IOException("The file changed outside MDMaster. Use Save as to keep both versions.");
                 backupBeforeWrite(previous);
             }
             if (!draft.edit().putString("pendingUri", uri.toString()).putString("pendingHash", hash).commit())

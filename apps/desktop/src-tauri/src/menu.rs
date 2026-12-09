@@ -136,10 +136,10 @@ fn build_menu<R: Runtime, M: Manager<R>>(app: &M) -> Result<Menu<R>, Box<dyn std
         &[
             &Submenu::with_items(
                 app,
-                "mdviewy",
+                "MDMaster",
                 true,
                 &[
-                    &MenuItemBuilder::new("About mdviewy")
+                    &MenuItemBuilder::new("About MDMaster")
                         .id("About")
                         .build(app)?,
                     &PredefinedMenuItem::separator(app)?,
@@ -152,7 +152,7 @@ fn build_menu<R: Runtime, M: Manager<R>>(app: &M) -> Result<Menu<R>, Box<dyn std
                     &PredefinedMenuItem::hide_others(app, None)?,
                     &PredefinedMenuItem::show_all(app, None)?,
                     &PredefinedMenuItem::separator(app)?,
-                    &PredefinedMenuItem::quit(app, Some("Quit mdviewy"))?,
+                    &PredefinedMenuItem::quit(app, Some("Quit MDMaster"))?,
                 ],
             )?,
             &Submenu::with_items(
@@ -362,7 +362,7 @@ fn build_menu<R: Runtime, M: Manager<R>>(app: &M) -> Result<Menu<R>, Box<dyn std
                 "Help",
                 true,
                 &[
-                    &MenuItemBuilder::new("mdviewy GitHub")
+                    &MenuItemBuilder::new("MDMaster GitHub")
                         .id("app_openGithub")
                         .build(app)?,
                     &MenuItemBuilder::new("Report Issue")

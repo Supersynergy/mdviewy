@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "mdviewy",
-  "version": "0.102.0",
+  "productName": "MDMaster",
+  "version": "0.104.1",
   "identifier": "com.supersynergy.mdviewy",
   "build": {
     "beforeDevCommand": "yarn dev",
@@ -15,7 +15,8 @@
     "deep-link": {
       "desktop": {
         "schemes": [
-          "mdviewy"
+          "mdviewy",
+          "mdmaster"
         ]
       }
     }
@@ -28,6 +29,9 @@
         "ext": [
           ".md",
           ".markdown",
+          ".mdown",
+          ".mkdn",
+          ".mkd",
           ".json",
           ".txt",
           ".text",

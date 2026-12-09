@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { isDangerousExecPath, resolveLocalHref } from './localLink'
 
-const DOC = '/Users/master/notes/index.md'
+const DOC = '/Users/demo/notes/index.md'
 
 describe('resolveLocalHref', () => {
   it('returns null for web/mailto/data links and anchors', () => {
@@ -13,19 +13,19 @@ describe('resolveLocalHref', () => {
   })
 
   it('resolves relative links against the document folder', () => {
-    expect(resolveLocalHref('./other.md', DOC)).toBe('/Users/master/notes/other.md')
-    expect(resolveLocalHref('../assets/x.png', DOC)).toBe('/Users/master/assets/x.png')
-    expect(resolveLocalHref('sub/file.txt', DOC)).toBe('/Users/master/notes/sub/file.txt')
+    expect(resolveLocalHref('./other.md', DOC)).toBe('/Users/demo/notes/other.md')
+    expect(resolveLocalHref('../assets/x.png', DOC)).toBe('/Users/demo/assets/x.png')
+    expect(resolveLocalHref('sub/file.txt', DOC)).toBe('/Users/demo/notes/sub/file.txt')
   })
 
   it('keeps absolute and home paths', () => {
     expect(resolveLocalHref('/tmp/a.rs', DOC)).toBe('/tmp/a.rs')
-    expect(resolveLocalHref('~/notes/b.md', DOC)).toBe('/Users/master/notes/b.md')
+    expect(resolveLocalHref('~/notes/b.md', DOC)).toBe('/Users/demo/notes/b.md')
   })
 
   it('handles file urls, percent escapes, query and fragment', () => {
     expect(resolveLocalHref('file:///tmp/a%20b.pdf', DOC)).toBe('/tmp/a b.pdf')
-    expect(resolveLocalHref('./a%20b.md#x?y=1', DOC)).toBe('/Users/master/notes/a b.md')
+    expect(resolveLocalHref('./a%20b.md#x?y=1', DOC)).toBe('/Users/demo/notes/a b.md')
     // Encoded #/? belong to the file name, not the URL syntax.
     expect(resolveLocalHref('file:///tmp/a%23b.md', DOC)).toBe('/tmp/a#b.md')
   })

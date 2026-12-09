@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["apps/desktop/src-tauri", "crates/*", "tools/*"]
+# tools/config holds shared JS/TOML configuration, not a crate.
+exclude = ["tools/config"]
 
 [workspace.package]
 edition = "2024"

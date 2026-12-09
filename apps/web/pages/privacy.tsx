@@ -29,7 +29,7 @@ const privacySections: PrivacySection[] = [
     content: [
       {
         type: 'paragraph',
-        text: 'mdviewy ("we", "our", or "us") is committed to protecting your privacy. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our mdviewy application and services.',
+        text: 'MDMaster ("we", "our", or "us") is committed to protecting your privacy. This Privacy Policy explains how we collect, use, disclose, and safeguard your information when you use our MDMaster application and services.',
       },
       {
         type: 'paragraph',
@@ -42,7 +42,7 @@ const privacySections: PrivacySection[] = [
     content: [
       {
         type: 'paragraph',
-        text: 'mdviewy is designed with privacy in mind. We do not collect or store:',
+        text: 'MDMaster is designed with privacy in mind. We do not collect or store:',
       },
       {
         type: 'list',
@@ -78,7 +78,7 @@ const privacySections: PrivacySection[] = [
     content: [
       {
         type: 'paragraph',
-        text: 'mdviewy offers optional AI-powered features that integrate with third-party AI providers:',
+        text: 'MDMaster offers optional AI-powered features that integrate with third-party AI providers:',
       },
       {
         type: 'list',
@@ -116,7 +116,7 @@ const privacySections: PrivacySection[] = [
     content: [
       {
         type: 'paragraph',
-        text: 'mdviewy is an open-source application. You can inspect our source code at any time to verify our privacy claims:',
+        text: 'MDMaster is an open-source application. You can inspect our source code at any time to verify our privacy claims:',
       },
       {
         type: 'list',
@@ -221,7 +221,7 @@ export default function PrivacyPage() {
 
   return (
     <>
-      <SeoHead title='Privacy Policy - mdviewy'>
+      <SeoHead title='Privacy Policy - MDMaster'>
         <meta name='robots' content='noodp' />
       </SeoHead>
 

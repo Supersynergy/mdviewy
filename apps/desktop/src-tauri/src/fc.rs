@@ -5,7 +5,7 @@ use natural_sort_rs::Natural;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::future::Future;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 
 use crate::task_system::error::SystemError;
@@ -63,6 +63,7 @@ pub enum FileResultCode {
     PermissionDenied = -2,
     InvalidPath = -3,
     TooLarge = -4,
+    InvalidText = -5,
     UnknownError = -99,
 }
 
@@ -296,6 +297,50 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn exec_on_open_blocks_by_extension_case_insensitively() {
+        for name in [
+            "/a/run.command",
+            "/a/X.APP",
+            "/a/i.pkg",
+            "/a/s.ps1",
+            "/a/b.Jar",
+        ] {
+            assert!(is_exec_on_open(Path::new(name)), "{name}");
+        }
+        for name in ["/a/n.md", "/a/build.sh", "/a/app", "/a/p.pdf", "/a/noext"] {
+            assert!(!is_exec_on_open(Path::new(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn open_target_must_be_absolute_existing_and_not_executable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let note = tmp.path().join("note.md");
+        fs::write(&note, "# n").unwrap();
+        let tool = tmp.path().join("tool.command");
+        fs::write(&tool, "#!/bin/sh").unwrap();
+
+        assert!(checked_open_target(note.to_str().unwrap()).is_ok());
+        assert!(checked_open_target("relative/note.md").is_err());
+        assert!(checked_open_target(tmp.path().join("missing.md").to_str().unwrap()).is_err());
+        assert!(checked_open_target(tool.to_str().unwrap())
+            .unwrap_err()
+            .contains("would execute"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_target_blocks_a_symlink_that_points_at_an_executable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = tmp.path().join("evil.command");
+        fs::write(&tool, "#!/bin/sh").unwrap();
+        let link = tmp.path().join("harmless.txt");
+        std::os::unix::fs::symlink(&tool, &link).unwrap();
+
+        assert!(checked_open_target(link.to_str().unwrap()).is_err());
+    }
+
+    #[test]
     fn read_directory_prunes_vendor_and_build_dirs() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -366,6 +411,107 @@ mod tests {
     }
 
     #[test]
+    fn text_reader_decodes_and_preserves_unicode_boms_on_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        let file_path = path.to_str().unwrap();
+        let utf16 = |text: &str, little_endian: bool| {
+            let bom = if little_endian {
+                [0xff, 0xfe]
+            } else {
+                [0xfe, 0xff]
+            };
+            bom.into_iter()
+                .chain(text.encode_utf16().flat_map(|unit| {
+                    if little_endian {
+                        unit.to_le_bytes()
+                    } else {
+                        unit.to_be_bytes()
+                    }
+                }))
+                .collect::<Vec<_>>()
+        };
+        let utf8_bom = |text: &str| [b"\xef\xbb\xbf", text.as_bytes()].concat();
+        let text = "Grüße 🎉\r\n第二行";
+        let edited = "Änderung 🌍";
+        for (original, expected) in [
+            (text.as_bytes().to_vec(), edited.as_bytes().to_vec()),
+            (utf8_bom(text), utf8_bom(edited)),
+            (utf16(text, true), utf16(edited, true)),
+            (utf16(text, false), utf16(edited, false)),
+            (Vec::new(), edited.as_bytes().to_vec()),
+        ] {
+            fs::write(&path, &original).unwrap();
+            let result = read_file(file_path);
+            assert!(
+                matches!(result.code, FileResultCode::Success),
+                "{}",
+                result.content
+            );
+            assert_eq!(result.content, if original.is_empty() { "" } else { text });
+            assert!(matches!(
+                write_file(file_path, edited).code,
+                FileResultCode::Success
+            ));
+            assert_eq!(fs::read(&path).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn text_reader_rejects_binary_invalid_encodings_and_oversized_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data.txt");
+        let file_path = path.to_str().unwrap();
+        assert!(matches!(
+            read_file(file_path).code,
+            FileResultCode::NotFound
+        ));
+        assert!(matches!(
+            read_file(dir.path().to_str().unwrap()).code,
+            FileResultCode::InvalidPath
+        ));
+        for bytes in [
+            b"abc\0def".as_slice(),
+            b"\xff",
+            b"\xff\xfeA",
+            b"\xfe\xff\xd8\x00",
+            b"\x10\x02",
+        ] {
+            fs::write(&path, bytes).unwrap();
+            let result = read_file(file_path);
+            assert!(
+                !matches!(result.code, FileResultCode::Success),
+                "accepted {bytes:?}"
+            );
+            assert!(result.content.contains("text"));
+        }
+        fs::File::create(&path)
+            .unwrap()
+            .set_len(MAX_TEXT_FILE_BYTES + 1)
+            .unwrap();
+        assert!(matches!(
+            read_file(file_path).code,
+            FileResultCode::TooLarge
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_file_preserves_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target.txt");
+        let link = dir.path().join("link.txt");
+        fs::write(&target, b"old").unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(matches!(
+            write_file(link.to_str().unwrap(), "new").code,
+            FileResultCode::Success
+        ));
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+    }
+
+    #[test]
     fn write_file_replaces_existing_content_atomically() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("note.md");
@@ -395,34 +541,105 @@ pub fn files_to_json(files: Vec<FileInfo>) -> FileResult {
 /// IPC transfer + editor mount. Binary previews use read_u8_array_from_file.
 const MAX_TEXT_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
-pub fn read_file(path: &str) -> FileResult {
-    if let Ok(meta) = fs::metadata(path) {
-        if meta.len() > MAX_TEXT_FILE_BYTES {
-            return FileResult {
-                code: FileResultCode::TooLarge,
-                content: format!(
-                    "File is too large to open as text ({} MB)",
-                    meta.len() / 1024 / 1024
-                ),
-            };
+#[derive(Clone, Copy)]
+enum TextBom {
+    Utf8,
+    Utf16Le,
+    Utf16Be,
+}
+
+impl TextBom {
+    fn detect(bytes: &[u8]) -> Option<Self> {
+        [Self::Utf8, Self::Utf16Le, Self::Utf16Be]
+            .into_iter()
+            .find(|bom| bytes.starts_with(bom.bytes()))
+    }
+
+    fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Utf8 => b"\xef\xbb\xbf",
+            Self::Utf16Le => b"\xff\xfe",
+            Self::Utf16Be => b"\xfe\xff",
         }
     }
-    match fs::read_to_string(path) {
-        Ok(content) => FileResult {
+}
+
+fn decode_text(bytes: Vec<u8>) -> Option<String> {
+    let content = match TextBom::detect(&bytes) {
+        Some(bom @ (TextBom::Utf16Le | TextBom::Utf16Be)) => {
+            let (units, remainder) = bytes[bom.bytes().len()..].as_chunks::<2>();
+            if !remainder.is_empty() {
+                return None;
+            }
+            let endian = match bom {
+                TextBom::Utf16Le => u16::from_le_bytes,
+                _ => u16::from_be_bytes,
+            };
+            char::decode_utf16(units.iter().copied().map(endian))
+                .collect::<Result<String, _>>()
+                .ok()?
+        }
+        Some(TextBom::Utf8) => String::from_utf8(bytes.into_iter().skip(3).collect()).ok()?,
+        None => String::from_utf8(bytes).ok()?,
+    };
+    // Strict decoding alone accepts ASCII control bytes in binary files. Allow
+    // tabs, line breaks, page breaks and ESC (e.g. colorized shell logs).
+    (!content
+        .bytes()
+        .any(|b| matches!(b, 0..=8 | 14..=26 | 28..=31 | 127)))
+    .then_some(content)
+}
+
+fn file_io_error(action: &str, error: io::Error) -> FileResult {
+    let code = match error.kind() {
+        io::ErrorKind::NotFound => FileResultCode::NotFound,
+        io::ErrorKind::PermissionDenied => FileResultCode::PermissionDenied,
+        _ => FileResultCode::UnknownError,
+    };
+    FileResult {
+        code,
+        content: format!("Failed to {action} file: {error}"),
+    }
+}
+
+pub fn read_file(path: &str) -> FileResult {
+    let too_large = || FileResult {
+        code: FileResultCode::TooLarge,
+        content: String::from("File is too large to open as text (limit: 32 MiB)"),
+    };
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) => return file_io_error("read", error),
+    };
+    if !metadata.is_file() {
+        return FileResult {
+            code: FileResultCode::InvalidPath,
+            content: String::from("Not a regular file; cannot open as text"),
+        };
+    }
+    if metadata.len() > MAX_TEXT_FILE_BYTES {
+        return too_large();
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    if let Err(error) = fs::File::open(path)
+        .and_then(|file| file.take(MAX_TEXT_FILE_BYTES + 1).read_to_end(&mut bytes))
+    {
+        return file_io_error("read", error);
+    }
+    if bytes.len() as u64 > MAX_TEXT_FILE_BYTES {
+        return too_large();
+    }
+    match decode_text(bytes) {
+        Some(content) => FileResult {
             code: FileResultCode::Success,
             content,
         },
-        Err(e) => {
-            let code = match e.kind() {
-                std::io::ErrorKind::NotFound => FileResultCode::NotFound,
-                std::io::ErrorKind::PermissionDenied => FileResultCode::PermissionDenied,
-                _ => FileResultCode::UnknownError,
-            };
-            FileResult {
-                code,
-                content: format!("Failed to read file: {}", e),
-            }
-        }
+        None => FileResult {
+            code: FileResultCode::InvalidText,
+            content: String::from(
+                "Not readable as text: expected UTF-8 or UTF-16 with a byte-order mark",
+            ),
+        },
     }
 }
 
@@ -449,30 +666,108 @@ fn atomic_write(path: &Path, content: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-// Update a file by replacing it atomically from a same-directory temporary file.
+fn save_text(path: &Path, content: &str) -> io::Result<()> {
+    let existing_path;
+    let bom = match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            // Persist to the target, rather than replacing the symlink itself.
+            existing_path = fs::canonicalize(path)?;
+            if !metadata.is_file() && (!metadata.is_symlink() || !existing_path.is_file()) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Not a regular file",
+                ));
+            }
+            let mut prefix = Vec::with_capacity(3);
+            fs::File::open(&existing_path)?
+                .take(3)
+                .read_to_end(&mut prefix)?;
+            TextBom::detect(&prefix)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return atomic_write(path, content.as_bytes());
+        }
+        Err(error) => return Err(error),
+    };
+    let Some(bom) = bom else {
+        return atomic_write(&existing_path, content.as_bytes());
+    };
+    let mut bytes = bom.bytes().to_vec();
+    match bom {
+        TextBom::Utf8 => bytes.extend_from_slice(content.as_bytes()),
+        TextBom::Utf16Le => bytes.extend(content.encode_utf16().flat_map(u16::to_le_bytes)),
+        TextBom::Utf16Be => bytes.extend(content.encode_utf16().flat_map(u16::to_be_bytes)),
+    }
+    atomic_write(&existing_path, &bytes)
+}
+
 pub fn write_file(path: &str, content: &str) -> FileResult {
-    let file_path = Path::new(path);
-    match atomic_write(file_path, content.as_bytes()) {
+    match save_text(Path::new(path), content) {
         Ok(()) => FileResult {
             code: FileResultCode::Success,
             content: String::from("File written successfully"),
         },
-        Err(e) => {
-            let code = match e.kind() {
-                std::io::ErrorKind::NotFound => FileResultCode::NotFound,
-                std::io::ErrorKind::PermissionDenied => FileResultCode::PermissionDenied,
-                _ => FileResultCode::UnknownError,
-            };
-            FileResult {
-                code,
-                content: format!("Failed to write file: {}", e),
-            }
-        }
+        Err(error) => file_io_error("write", error),
     }
 }
 
 pub fn exists(path: &Path) -> bool {
     Path::new(path).exists()
+}
+
+/// Extensions whose default handler runs the file instead of showing it.
+/// Mirrors `EXECUTE_ON_OPEN` in `apps/desktop/src/helper/localLink.ts`; the
+/// check lives here too so a compromised webview cannot skip it.
+const EXECUTE_ON_OPEN: &[&str] = &[
+    "command",
+    "tool",
+    "scpt",
+    "scptd",
+    "applescript",
+    "workflow",
+    "app",
+    "pkg",
+    "mpkg",
+    "dmg",
+    "exe",
+    "msi",
+    "bat",
+    "cmd",
+    "com",
+    "scr",
+    "vbs",
+    "wsf",
+    "ps1",
+    "jar",
+    "lnk",
+    "pif",
+    "osx",
+];
+
+/// True when opening `path` with the system default app could execute it.
+pub fn is_exec_on_open(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            EXECUTE_ON_OPEN
+                .iter()
+                .any(|blocked| ext.eq_ignore_ascii_case(blocked))
+        })
+}
+
+/// Checks a path before it is handed to the system opener: absolute, existing,
+/// and not executable on open — neither by its own name nor after symlinks are
+/// resolved. Returns the resolved path to open.
+pub fn checked_open_target(path: &str) -> Result<std::path::PathBuf, String> {
+    let given = Path::new(path.trim());
+    if !given.is_absolute() {
+        return Err(format!("Not an absolute path: {path}"));
+    }
+    let resolved = fs::canonicalize(given).map_err(|_| format!("Not found: {path}"))?;
+    if is_exec_on_open(given) || is_exec_on_open(&resolved) {
+        return Err(format!("Not opened: {path} would execute on open"));
+    }
+    Ok(resolved)
 }
 
 pub fn create_file<P: AsRef<Path>>(filename: P) -> FileResult {
@@ -788,8 +1083,13 @@ pub mod cmd {
     }
 
     #[tauri::command]
-    pub fn get_file_content(file_path: &str) -> FileResult {
-        fc::read_file(file_path)
+    pub async fn get_file_content(file_path: String) -> FileResult {
+        tokio::task::spawn_blocking(move || fc::read_file(&file_path))
+            .await
+            .unwrap_or_else(|error| FileResult {
+                code: FileResultCode::UnknownError,
+                content: format!("Failed to read file: {error}"),
+            })
     }
 
     #[tauri::command]
@@ -876,6 +1176,15 @@ pub mod cmd {
     #[tauri::command]
     pub fn file_exists(file_path: &str) -> bool {
         fc::exists(Path::new(file_path))
+    }
+
+    /// Opens an existing, non-executable file or folder with the system default
+    /// app. The webview's `opener:allow-open-path` permission is not granted;
+    /// this command is the only route, so the executable block cannot be skipped.
+    #[tauri::command]
+    pub fn open_path_external(path: &str) -> Result<(), String> {
+        let target = fc::checked_open_target(path)?;
+        tauri_plugin_opener::open_path(target, None::<&str>).map_err(|error| error.to_string())
     }
 
     #[tauri::command]

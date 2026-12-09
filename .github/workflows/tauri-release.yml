@@ -245,6 +245,11 @@ jobs:
           copy_asset() {
             local source="$1"
             local target="$2"
+            # Preserve historical download filenames while packaging the renamed app.
+            case "$target" in
+              MDMaster[_-]*) target="mdviewy${target#MDMaster}" ;;
+              mdmaster[_-]*) target="mdviewy${target#mdmaster}" ;;
+            esac
             cp "$source" "release-assets/$target"
           }
 
@@ -262,6 +267,8 @@ jobs:
             case "$file" in
               *.msi|*.exe|*.sig)
                 name="$(basename "$file")"
+                name="${name/#MDMaster_/mdviewy_}"
+                name="${name/#mdmaster_/mdviewy_}"
                 copy_asset "$file" "${name/mdviewy_/mdviewy_offline_}"
                 ;;
             esac
@@ -275,17 +282,19 @@ jobs:
 
       - run: |
           cat > release.txt << 'EOF'
-          ## Warm handoffs
+          ## MDMaster
 
-          Open `_handoff-project.md` and type your answer after `>>>Userantwort:`. Open fields appear in gold and answered fields in green. Alt+Shift+N jumps to the next open field. Code examples are skipped.
+          mdviewy is now **MDMaster**. Existing settings, app identifiers, `mdviewy` CLI alias, and `mdviewy://` links remain compatible alongside `mdmaster` CLI and `mdmaster://` deep links.
 
-          ## RTF preview
-
-          The reader preserves paragraphs in macOS documents, Windows punctuation and Unicode fallback characters. RTF handoff previews highlight exported answer labels.
+          ### Highlights
+          - **Large Markdown books (200 KB – 32 MB):** Eliminated synchronous main-thread freezes during editor events; large documents open in instant Reading Preview (≥200 KB) or virtualized Source mode (≥2.5 MB) with one-click switching.
+          - **Reading Preview search, TOC & frontmatter:** Full in-preview search (`⌘F` / `Ctrl+F`), interactive scroll-synced Table of Contents, and clean YAML frontmatter headers.
+          - **Links & context menus:** One-click links in reading surfaces, modifier-click in editors, automatic URL/path/wiki-link detection, and rich context menus for links, images, selections, tabs, and the file tree.
+          - **Reliability:** Safer autosave queue, startup recovery UI, exact preservation of filenames with leading/trailing spaces, active-window watchdog grace period, and non-blocking boot init guard.
 
           ## Downloads
 
-          Choose the Apple Silicon or Intel DMG, the x64 Windows installer, or a Linux AppImage, DEB or RPM. Windows offline installers include WebView2. SHA256SUMS.txt lists the download checksums.
+          Choose the Apple Silicon or Intel DMG, the x64 Windows installer, or a Linux AppImage, DEB or RPM. Windows offline installers include WebView2. `SHA256SUMS.txt` lists all download checksums.
 
           macOS bundles have an ad-hoc signature and are not notarized. Windows installers are unsigned.
           EOF

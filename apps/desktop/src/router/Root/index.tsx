@@ -1,3 +1,4 @@
+import { isSafeStart } from '@/boot/recovery'
 import EditorArea from '@/components/EditorArea'
 import { PageLayout } from '@/components/Layout'
 import SideBar from '@/components/SideBar'
@@ -6,7 +7,7 @@ import StatusBar from '@/components/StatusBar'
 import { useRefreshAIProvidersModels } from '@/extensions/ai/useAiChatStore'
 import useBookMarksStore from '@/extensions/bookmarks/useBookMarksStore'
 import { useCommandInit } from '@/hooks/useCommandInit'
-import { useExternalLinks } from '@/hooks/useExternalLinks'
+import { useLinkInteractions } from '@/hooks/useLinkInteractions'
 import { useNativeMenuCommands } from '@/hooks/useNativeMenuCommands'
 import { subscribeDocumentFocus } from '@/helper/documentFocus'
 import { appInfoStoreSetup } from '@/services/app-info'
@@ -20,12 +21,23 @@ import { StyleSeparator } from './styles'
 export const RESIZE_PANEL_STORAGE_KEY = 'root-resize-panel'
 export const RESIZE_PANEL_LOCAL_STORAGE_KEY = `react-resizable-panels:${RESIZE_PANEL_STORAGE_KEY}`
 
+const panelLayoutStorage = {
+  getItem(key: string) {
+    if (isSafeStart()) return null
+    try { return localStorage.getItem(key) } catch { return null }
+  },
+  setItem(key: string, value: string) {
+    if (isSafeStart()) return
+    try { localStorage.setItem(key, value) } catch { /* Storage may be unavailable. */ }
+  },
+}
+
 function Root() {
   useRefreshAIProvidersModels()
 
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: RESIZE_PANEL_STORAGE_KEY,
-    storage: localStorage,
+    storage: panelLayoutStorage,
   })
 
   const { setLeftBarVisible, setRightBarVisible } = useLayoutStore()
@@ -68,7 +80,7 @@ function Root() {
   const { getBookMarkList } = useBookMarksStore()
 
   useCommandInit()
-  useExternalLinks()
+  useLinkInteractions()
   useNativeMenuCommands()
 
   useEffect(() => {

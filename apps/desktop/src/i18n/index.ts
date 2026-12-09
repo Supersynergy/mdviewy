@@ -6,6 +6,8 @@ import EN_EDITOR from '../../../../locales/editor/en.json'
 import es_EDITOR from '../../../../locales/editor/es.json'
 import frFR_EDITOR from '../../../../locales/editor/frFR.json'
 import ja_EDITOR from '../../../../locales/editor/ja.json'
+import de_LINKS from '../../../../locales/links/de.json'
+import EN_LINKS from '../../../../locales/links/en.json'
 import EN from '../../../../locales/en.json'
 import es from '../../../../locales/es.json'
 import frFR from '../../../../locales/fr-FR.json'
@@ -15,11 +17,14 @@ import zhCN from '../../../../locales/zh-CN.json'
 export const locales = {
   en: 'English',
   frFR: 'Français',
+  de: 'Deutsch',
   es: 'Español',
   ja: '日本語'
 }
 export const editorResources = {
   en: { translation: { ...EN_EDITOR.editor } },
+  // No German editor strings yet: the editor falls back to its English text.
+  de: { translation: { ...EN_EDITOR.editor } },
   cn: { translation: { ...cn_EDITOR.editor } },
   frFR: { translation: { ...frFR_EDITOR.editor } },
   es: { translation: { ...es_EDITOR.editor } },
@@ -27,7 +32,10 @@ export const editorResources = {
 }
 
 export const resources = {
-  en: { translation: { ...EN, ...EN_EDITOR } },
+  // Link and context-menu strings live in locales/links so the other locales
+  // keep their key parity and fall back to English for them.
+  en: { translation: { ...EN, ...EN_EDITOR, ...EN_LINKS } },
+  de: { translation: { ...de_LINKS } },
   cn: { translation: { ...zhCN, ...cn_EDITOR } },
   frFR: { translation: { ...frFR, ...frFR_EDITOR } },
   es: { translation: { ...es, ...es_EDITOR } },

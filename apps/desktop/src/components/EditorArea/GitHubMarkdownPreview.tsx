@@ -1,10 +1,10 @@
 import { getFolderPathFromPath } from '@/helper/filesys'
-import { isDangerousExecPath, resolveLocalHref } from '@/helper/localLink'
+import { extractFrontmatter, LARGE_MARKDOWN_PREVIEW_CHARS } from '@/helper/largeMarkdown'
+import { headingSlug } from '@/helper/link-actions'
 import { convertFileSrc } from '@tauri-apps/api/core'
-import { openPath, openUrl } from '@tauri-apps/plugin-opener'
 import DOMPurify from 'dompurify'
 import { marked, Renderer } from 'marked'
-import { useMemo, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import styled from 'styled-components'
 
 const WEB_URL = /^(https?:|mailto:)/i
@@ -17,14 +17,7 @@ const ALERT_LABELS = {
   caution: 'Caution',
 } as const
 
-export function githubHeadingId(value: string): string {
-  return value
-    .toLocaleLowerCase()
-    .replace(/<[^>]*>/g, '')
-    .replace(/[^\p{L}\p{N}\s-]/gu, '')
-    .trim()
-    .replace(/\s+/g, '-')
-}
+export const githubHeadingId = headingSlug
 
 export function requiresSourceSafeEditing(markdown: string): boolean {
   return (
@@ -57,6 +50,8 @@ export function resolveReadmeAsset(filePath: string | undefined, target: string)
 }
 
 export function GitHubMarkdownPreview({ content, filePath }: Props) {
+  const { frontmatter, body } = useMemo(() => extractFrontmatter(content), [content])
+
   const html = useMemo(() => {
     const renderer = new Renderer()
     const headingCounts = new Map<string, number>()
@@ -70,14 +65,18 @@ export function GitHubMarkdownPreview({ content, filePath }: Props) {
       return `<h${depth} id="${id}">${innerHtml}</h${depth}>\n`
     }
 
-    const unsafeHtml = marked.parse(content, { async: false, gfm: true, renderer }) as string
-    const cleanHtml = DOMPurify.sanitize(unsafeHtml, {
+    const unsafeHtml = marked.parse(body, { async: false, gfm: true, renderer }) as string
+    const cleanHtml = DOMPurify.sanitize(`<div>${unsafeHtml}</div>`, {
       ADD_ATTR: ['align', 'checked', 'disabled', 'target', 'rel'],
       ADD_TAGS: ['details', 'summary', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
       FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form'],
       FORBID_ATTR: ['srcdoc'],
     })
     const parsed = new DOMParser().parseFromString(cleanHtml, 'text/html')
+    const contentRoot =
+      parsed.body.childElementCount === 1 && parsed.body.firstElementChild?.tagName === 'DIV'
+        ? parsed.body.firstElementChild
+        : parsed.body
 
     parsed
       .querySelectorAll('script, style, iframe, object, embed, form')
@@ -120,53 +119,50 @@ export function GitHubMarkdownPreview({ content, filePath }: Props) {
       image.setAttribute('loading', 'lazy')
     })
 
-    return parsed.body.innerHTML
-  }, [content, filePath])
+    return contentRoot.innerHTML
+  }, [body, filePath])
 
-  const handleLink = async (event: MouseEvent<HTMLElement>) => {
-    const anchor = (event.target as Element).closest('a')
-    if (!anchor || !event.currentTarget.contains(anchor)) return
-    event.preventDefault()
-    event.stopPropagation()
-    const href = anchor.getAttribute('href') || ''
+  const rootRef = useRef<HTMLElement>(null)
 
-    try {
-      if (href.startsWith('#')) {
-        document.getElementById(href.slice(1))?.scrollIntoView({ behavior: 'smooth' })
-        return
-      }
-      if (WEB_URL.test(href)) {
-        await openUrl(href)
-        return
-      }
-
-      const localPath = resolveLocalHref(href, filePath)
-      // Any type the workspace can render opens in a tab; the system default
-      // app stays the fallback for the rest. Lazy import keeps the tauri
-      // store graph out of the preview chunk/test env.
-      if (localPath) {
-        const { openPathInApp } = await import('@/services/openPaths')
-        if (await openPathInApp(localPath)) return
-        if (isDangerousExecPath(localPath)) {
-          // Lazy: zens pulls antd, which must stay out of the preview chunk
-          // and the node test env.
-          const { toast } = await import('zens')
-          toast.error(`Not opened: ${localPath.split('/').pop()} would execute on open`)
-          return
-        }
-        await openPath(localPath)
-      }
-    } catch (error) {
-      console.error('[mdviewy] Could not open README link', error)
+  // Bare URLs and file paths that exist become real links. Lazy so the Tauri
+  // bridge stays out of this chunk and the node test environment. On large
+  // documents, defer slightly so initial paint completes before DOM walking.
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    let cancelled = false
+    const run = () => {
+      if (cancelled) return
+      void import('./previewLinks')
+        .then(({ linkifyPreview }) => linkifyPreview(root, filePath, () => cancelled))
+        .catch(() => {})
     }
-  }
+    const timer =
+      content.length >= LARGE_MARKDOWN_PREVIEW_CHARS ? window.setTimeout(run, 180) : undefined
+    if (timer === undefined) run()
+    return () => {
+      cancelled = true
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [html, filePath, content.length])
 
+  // Clicks, keyboard activation, hover hints and menus come from the
+  // document-level link hook (useLinkInteractions): a plain click opens here
+  // because the preview is read-only.
   return (
-    <PreviewSurface
-      data-testid='github-markdown-preview'
-      onClick={handleLink}
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <PreviewSurface ref={rootRef} data-testid='github-markdown-preview' data-mdviewy-links=''>
+      {frontmatter.length > 0 && (
+        <FrontmatterBar data-testid='preview-frontmatter'>
+          {frontmatter.map((entry) => (
+            <FrontmatterItem key={entry.key}>
+              <span className='fm-key'>{entry.key}</span>
+              <span className='fm-val'>{entry.value}</span>
+            </FrontmatterItem>
+          ))}
+        </FrontmatterBar>
+      )}
+      <div dangerouslySetInnerHTML={{ __html: html }} />
+    </PreviewSurface>
   )
 }
 
@@ -175,17 +171,72 @@ type Props = {
   filePath?: string
 }
 
+const FrontmatterBar = styled.dl`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0 0 20px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid ${({ theme }) => theme.borderColor};
+  background: rgba(127, 127, 127, 0.06);
+  font-size: 0.82rem;
+`
+
+const FrontmatterItem = styled.div`
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+
+  .fm-key {
+    opacity: 0.65;
+    font-weight: 600;
+    text-transform: lowercase;
+  }
+
+  .fm-val {
+    opacity: 0.92;
+  }
+`
+
 const PreviewSurface = styled.article`
   width: 100%;
   min-width: 0;
   padding: 8px 0 64px;
   overflow-wrap: anywhere;
 
+  mark[data-mdviewy-find] {
+    background: rgba(250, 204, 21, 0.35);
+    color: inherit;
+    border-radius: 3px;
+    padding: 0 1px;
+  }
+
+  mark[data-mdviewy-find-active='true'] {
+    background: rgba(249, 115, 22, 0.85);
+    color: #fff;
+    box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.9);
+  }
+
   a {
     color: ${({ theme }) => theme.accentColor};
     text-decoration: underline;
     text-decoration-thickness: 1px;
     text-underline-offset: 0.16em;
+    cursor: pointer;
+    /* A link that wraps keeps its whole text clickable and underlined. */
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
+  a:hover {
+    text-decoration-thickness: 2px;
+  }
+
+  a:focus-visible {
+    outline: 2px solid ${({ theme }) => theme.accentColor};
+    outline-offset: 2px;
+    border-radius: 3px;
   }
 
   input[type='checkbox'] {

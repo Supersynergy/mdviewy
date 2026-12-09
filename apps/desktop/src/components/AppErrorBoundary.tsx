@@ -1,11 +1,10 @@
+import { markStartupReady } from '@/boot/recovery'
 import { captureError } from '@/errorReporting'
 import { invoke } from '@tauri-apps/api/core'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 
 type Props = { children: ReactNode }
 type State = { error?: Error }
-
-const PANEL_LAYOUT_KEY = 'react-resizable-panels:root-resize-panel'
 
 export class AppErrorBoundary extends Component<Props, State> {
   state: State = {}
@@ -15,22 +14,12 @@ export class AppErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('[mdviewy] UI recovery boundary', error, info)
-    void captureError(error)
+    markStartupReady()
+    console.error('[MDMaster] UI recovery boundary', error, info)
+    void captureError(error).catch(() => {})
     void invoke('frontend_diag_log', {
       message: `react-boundary: ${error.message} | ${info.componentStack?.slice(0, 800) ?? ''}`,
     }).catch(() => {})
-  }
-
-  private reload = () => window.location.reload()
-
-  private safeStart = async () => {
-    try {
-      localStorage.removeItem(PANEL_LAYOUT_KEY)
-      await invoke('clear_recent_workspaces')
-    } finally {
-      window.location.reload()
-    }
   }
 
   render() {
@@ -40,14 +29,14 @@ export class AppErrorBoundary extends Component<Props, State> {
       <main style={styles.page}>
         <div style={styles.card}>
           <div style={styles.mark}>md</div>
-          <h1 style={styles.title}>mdviewy hit a problem</h1>
+          <h1 style={styles.title}>MDMaster hit a problem</h1>
           <p style={styles.copy}>
-            Your files were not changed. Reload the window, or start safely without reopening the
-            last workspace.
+            Reload the window, or start without restoring the last workspace, custom themes or
+            panel layout. Unsaved edits may be lost.
           </p>
           <div style={styles.actions}>
-            <button style={styles.primaryButton} onClick={this.reload}>Reload</button>
-            <button style={styles.secondaryButton} onClick={this.safeStart}>Start safely</button>
+            <a style={styles.primaryButton} href='./'>Reload</a>
+            <a style={styles.secondaryButton} href='?mdviewy-safe=1'>Start safely</a>
           </div>
           <details style={styles.details}>
             <summary>Technical details</summary>

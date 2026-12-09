@@ -1,9 +1,12 @@
 import '@/antdStyles'
 import { useCommandStore, useEditorStore } from '@/stores'
+import useEditorViewTypeStore from '@/stores/useEditorViewTypeStore'
 import type { FC } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { EditorViewType } from 'rme'
 import styled from 'styled-components'
 import { FindReplaceComponent } from './find-replace-component'
+import { PreviewFindBar } from './PreviewFindBar'
 
 export interface FindReplaceOpenRequest {
   nonce: number
@@ -92,10 +95,28 @@ const FindReplaceWrapper = styled.div`
 export const FindReplace: FC<FindReplaceProps> = ({ openRequest, onReady }) => {
   const { open, ref, close } = useFindReplaceOpen(openRequest, onReady)
   const { editorCtxMap, activeId } = useEditorStore()
+  const viewType = useEditorViewTypeStore((state) =>
+    activeId ? state.editorViewTypeMap.get(activeId) : undefined,
+  )
+
+  if (!open) return null
+
+  if (viewType === EditorViewType.PREVIEW) {
+    return (
+      <FindReplaceWrapper ref={ref}>
+        <PreviewFindBar
+          activeId={activeId}
+          onDismiss={close}
+          initialQuery={openRequest?.query}
+          initialQueryNonce={openRequest?.nonce}
+        />
+      </FindReplaceWrapper>
+    )
+  }
 
   const editorCtx = editorCtxMap.get(activeId ?? '')
 
-  if (!open || !editorCtx || !editorCtx.helpers.findRanges) return null
+  if (!editorCtx || !editorCtx.helpers.findRanges) return null
 
   return (
       <FindReplaceWrapper ref={ref}>

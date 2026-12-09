@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import useAppSettingStore from '@/stores/useAppSettingStore'
 import type { IFile } from './filesys'
-import { getFileTypeConfig, isTextfileType } from './fileTypeHandler'
+import { getFileTypeConfig, isTextfileType, OPEN_DIALOG_EXTENSIONS } from './fileTypeHandler'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 const file = (path: string): IFile =>
   ({ name: path.split('/').pop(), path, id: 'x', kind: 'file' }) as unknown as IFile
@@ -55,6 +57,36 @@ describe('getFileTypeConfig', () => {
     expect(getFileTypeConfig(file('/x/.gitignore')).type).toBe('text')
     expect(getFileTypeConfig(file('/x/Dockerfile')).type).toBe('text')
     expect(getFileTypeConfig(file('/x/Makefile')).type).toBe('text')
+  })
+
+  it('distinguishes Markdown suffixes from dotfiles and MDX source', () => {
+    expect(getFileTypeConfig(file('/x/README.de.MDOWN')).defaultMode).toBe('preview')
+    expect(getFileTypeConfig(file('C:\\docs\\README.MKDN')).type).toBe('markdown')
+    expect(getFileTypeConfig(file('/x/.md')).type).toBe('unsupported')
+    expect(getFileTypeConfig(file('/x/guide.mdx')).type).toBe('text')
+  })
+
+  it('offers every Markdown extension in the file picker and desktop associations', () => {
+    const config = JSON.parse(readFileSync(join(__dirname, '../../src-tauri/tauri.conf.json'), 'utf8')) as {
+      bundle: { fileAssociations: { role: string; ext: string[] }[] }
+    }
+    const desktopExtensions = config.bundle.fileAssociations
+      .filter(({ role }) => role === 'Editor')
+      .flatMap(({ ext }) => ext.map((value) => value.replace(/^\./, '')))
+    const macAssociations = readFileSync(join(__dirname, '../../src-tauri/info.plist'), 'utf8')
+    const macTextDocument = macAssociations.match(/<string>Text Document<\/string>[\s\S]*?<\/dict>/)?.[0]
+    for (const ext of ['md', 'markdown', 'mdown', 'mkdn', 'mkd']) {
+      expect(getFileTypeConfig(file(`/x/notes.${ext}`)).type).toBe('markdown')
+      expect(OPEN_DIALOG_EXTENSIONS).toContain(ext)
+      expect(desktopExtensions).toContain(ext)
+      expect(macTextDocument).toContain(`<string>${ext}</string>`)
+    }
+  })
+
+  it('recognizes common config variants without guessing binary formats', () => {
+    for (const path of ['/x/.env.production.local', '/x/Containerfile.dev', '/x/.gitconfig', '/x/out.svg']) {
+      expect(getFileTypeConfig(file(path)).type).toBe('text')
+    }
   })
 
   it('leaves genuinely unknown extensions unsupported', () => {

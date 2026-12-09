@@ -1,3 +1,11 @@
+import {
+  classifyLink,
+  classifyWikiLink,
+  relativePath,
+  resolveImageSource,
+  toMarkdownLink,
+} from '@/helper/link-actions'
+import { linkFromElement } from '@/helper/link-dom'
 import type { MenuItemData } from 'zens'
 
 /**
@@ -7,8 +15,12 @@ import type { MenuItemData } from 'zens'
  */
 export type EditorContextTarget = {
   selection: string
-  link?: { href: string; text: string; resolvedPath?: string | null }
-  image?: { src: string }
+  link?: { href: string; text: string; wiki?: boolean; resolvedPath?: string | null }
+  image?: { src: string; resolvedPath?: string | null }
+  /** False in read-only surfaces (preview): no cut, paste, formatting or insertion. */
+  editable?: boolean
+  /** Folder that relative paths in the menu are shown against. */
+  rootPath?: string
   inCodeBlock: boolean
   inTable: boolean
   filePath?: string
@@ -29,7 +41,7 @@ export type EditorContextActions = {
   paste: () => void
   pastePlainText: () => void
   findInDocument: (query: string) => void
-  openLink: (href: string) => void
+  openLink: (href: string, wiki?: boolean) => void
   revealInFinder: () => void
   copyAiPrompt: (selection: string) => void
   /** Voices installed on this machine; empty hides the speech group. */
@@ -39,11 +51,15 @@ export type EditorContextActions = {
   revealPath: (path: string) => void
   openPath: (path: string) => void
   openPathInTerminal: (path: string) => void
-  /** Opens a resolvable local path in a mdviewy tab; false = not displayable. */
+  /** Opens a resolvable local path in a MDMaster tab; false = not displayable. */
   openInApp: (path: string) => Promise<boolean> | boolean
   askAgent: (agent: 'claude' | 'codex', text: string) => void
   replaceSelection: (text: string) => void
   insertText: (text: string) => void
+  selectAll?: () => void
+  copyImage?: (src: string) => void
+  /** Translates a menu label; defaults to the English text. */
+  t?: (key: string, fallback: string, params?: Record<string, string>) => string
 }
 
 const divider = { type: 'divider' as const }
@@ -73,46 +89,172 @@ export const buildEditorContextMenu = (
   const mod = modifier()
   const hasSelection = target.selection.trim().length > 0
 
+  const L = (key: string, fallback: string, params?: Record<string, string>) =>
+    actions.t
+      ? actions.t(key, fallback, params)
+      : fallback.replace(/\{\{(\w+)\}\}/g, (_, name: string) => params?.[name] ?? '')
+  const editable = target.editable !== false
+  const docDir = target.filePath ? target.filePath.replace(/[\\/][^\\/]*$/, '') : undefined
+  const relativeBase = target.rootPath ?? docDir
+
   if (target.link) {
-    const { href, text, resolvedPath } = target.link
-    if (resolvedPath) {
-      const label = truncate(resolvedPath, 40)
-      items.push(
-        {
-          label: `Open ${label}`,
-          value: 'link-open-app',
-          handler: () =>
-            void Promise.resolve(actions.openInApp(resolvedPath)).then((ok) => {
-              if (!ok) actions.openPath(resolvedPath)
-            }),
-        },
-        { label: 'Reveal in Finder', value: 'link-reveal', handler: () => actions.revealPath(resolvedPath) },
-        {
-          label: 'Open with default app',
-          value: 'link-open-external',
-          handler: () => actions.openPath(resolvedPath),
-        },
-        { label: 'Copy path', value: 'link-copy-path', handler: () => actions.copy(resolvedPath) },
-      )
-    } else {
-      items.push({ label: `Open ${truncate(href, 40)}`, value: 'link-open', handler: () => actions.openLink(href) })
+    const { href, text, resolvedPath, wiki } = target.link
+    const linkTarget = wiki
+      ? classifyWikiLink(href, { docPath: target.filePath })
+      : resolvedPath
+        ? ({ kind: 'file', path: resolvedPath } as const)
+        : classifyLink(href, { docPath: target.filePath })
+
+    switch (linkTarget.kind) {
+      case 'web':
+        items.push({
+          label: L('linkmenu.link.open_browser', 'Open in browser'),
+          value: 'link-open',
+          handler: () => actions.openLink(href),
+        })
+        break
+      case 'mail':
+      case 'tel':
+        items.push({
+          label: L('linkmenu.link.open_default', 'Open with default app'),
+          value: 'link-open',
+          handler: () => actions.openLink(href),
+        })
+        break
+      case 'anchor':
+        items.push({
+          label: L('linkmenu.link.go_to_heading', 'Go to heading'),
+          value: 'link-open',
+          handler: () => actions.openLink(href),
+        })
+        break
+      case 'wiki':
+        items.push({
+          label: L('linkmenu.link.open_in_app', 'Open in MDMaster'),
+          value: 'link-open',
+          handler: () => actions.openLink(href, true),
+        })
+        break
+      case 'file': {
+        const path = linkTarget.path
+        items.push(
+          {
+            label: L('linkmenu.link.open_in_app', 'Open in MDMaster'),
+            value: 'link-open-app',
+            handler: () =>
+              void Promise.resolve(actions.openInApp(path)).then((ok) => {
+                if (!ok) actions.openPath(path)
+              }),
+          },
+          {
+            label: L('linkmenu.link.open_default', 'Open with default app'),
+            value: 'link-open-external',
+            handler: () => actions.openPath(path),
+          },
+          {
+            label: L('linkmenu.reveal', 'Reveal in Finder'),
+            value: 'link-reveal',
+            handler: () => actions.revealPath(path),
+          },
+          {
+            label: L('linkmenu.copy_path', 'Copy path'),
+            value: 'link-copy-path',
+            handler: () => actions.copy(path),
+          },
+          {
+            label: L('linkmenu.copy_relative_path', 'Copy relative path'),
+            value: 'link-copy-relative',
+            handler: () => actions.copy(relativePath(relativeBase, path)),
+          },
+        )
+        break
+      }
+      // Blocked and empty targets get no "Open": the click would only refuse.
+      default:
+        break
     }
-    items.push({ label: 'Copy link address', value: 'link-copy', handler: () => actions.copy(href) })
+
+    if (href.trim()) {
+      items.push({
+        label: L('linkmenu.link.copy_address', 'Copy link address'),
+        value: 'link-copy',
+        handler: () => actions.copy(href),
+      })
+      items.push({
+        label: L('linkmenu.link.copy_markdown', 'Copy as Markdown link'),
+        value: 'link-copy-markdown',
+        handler: () => actions.copy(toMarkdownLink(text.trim() || href, href)),
+      })
+    }
     if (text.trim()) {
-      items.push({ label: 'Copy link text', value: 'link-copy-text', handler: () => actions.copy(text) })
+      items.push({
+        label: L('linkmenu.link.copy_text', 'Copy link text'),
+        value: 'link-copy-text',
+        handler: () => actions.copy(text),
+      })
     }
     items.push(divider)
   }
 
   if (target.image) {
     const { src } = target.image
-    items.push(
-      { label: 'Copy image path', value: 'image-copy-path', handler: () => actions.copy(src) },
-      divider,
-    )
+    const source = target.image.resolvedPath
+      ? ({ kind: 'file', path: target.image.resolvedPath } as const)
+      : resolveImageSource(src, target.filePath)
+
+    if (source.kind === 'file') {
+      const path = source.path
+      items.push(
+        {
+          label: L('linkmenu.image.open', 'Open image'),
+          value: 'image-open',
+          handler: () =>
+            void Promise.resolve(actions.openInApp(path)).then((ok) => {
+              if (!ok) actions.openPath(path)
+            }),
+        },
+        {
+          label: L('linkmenu.reveal', 'Reveal in Finder'),
+          value: 'image-reveal',
+          handler: () => actions.revealPath(path),
+        },
+        {
+          label: L('linkmenu.image.copy_path', 'Copy image path'),
+          value: 'image-copy-path',
+          handler: () => actions.copy(path),
+        },
+      )
+    } else if (source.kind === 'web') {
+      items.push(
+        {
+          label: L('linkmenu.link.open_browser', 'Open in browser'),
+          value: 'image-open',
+          handler: () => actions.openLink(source.url),
+        },
+        {
+          label: L('linkmenu.image.copy_address', 'Copy image address'),
+          value: 'image-copy-path',
+          handler: () => actions.copy(source.url),
+        },
+      )
+    } else if (src) {
+      items.push({
+        label: L('linkmenu.image.copy_path', 'Copy image path'),
+        value: 'image-copy-path',
+        handler: () => actions.copy(src),
+      })
+    }
+    if (actions.copyImage && src) {
+      items.push({
+        label: L('linkmenu.image.copy', 'Copy image'),
+        value: 'image-copy',
+        handler: () => actions.copyImage?.(src),
+      })
+    }
+    items.push(divider)
   }
 
-  if (target.inTable) {
+  if (target.inTable && editable) {
     const tableItems: MenuItemData[] = []
     const tableCommands: Array<[string, string]> = [
       ['addTableRowBefore', 'Row above'],
@@ -155,23 +297,44 @@ export const buildEditorContextMenu = (
   }
 
   if (hasSelection) {
+    if (editable) {
+      items.push({
+        label: L('linkmenu.cut', 'Cut'),
+        value: 'cut',
+        shortcut: `${mod}+X`,
+        handler: actions.cut,
+      })
+    }
+    items.push({
+      label: L('linkmenu.copy', 'Copy'),
+      value: 'copy',
+      shortcut: `${mod}+C`,
+      handler: () => actions.copy(target.selection),
+    })
+  }
+
+  if (editable) {
     items.push(
-      { label: 'Cut', value: 'cut', shortcut: `${mod}+X`, handler: actions.cut },
-      { label: 'Copy', value: 'copy', shortcut: `${mod}+C`, handler: () => actions.copy(target.selection) },
+      { label: L('linkmenu.paste', 'Paste'), value: 'paste', shortcut: `${mod}+V`, handler: actions.paste },
+      {
+        label: L('linkmenu.paste_plain', 'Paste as plain text'),
+        value: 'paste-plain',
+        shortcut: `${mod}+Shift+V`,
+        handler: actions.pastePlainText,
+      },
     )
   }
 
-  items.push(
-    { label: 'Paste', value: 'paste', shortcut: `${mod}+V`, handler: actions.paste },
-    {
-      label: 'Paste as plain text',
-      value: 'paste-plain',
-      shortcut: `${mod}+Shift+V`,
-      handler: actions.pastePlainText,
-    },
-  )
+  if (actions.selectAll) {
+    items.push({
+      label: L('linkmenu.select_all', 'Select all'),
+      value: 'select-all',
+      shortcut: `${mod}+A`,
+      handler: () => actions.selectAll?.(),
+    })
+  }
 
-  if (hasSelection && !target.inCodeBlock) {
+  if (editable && hasSelection && !target.inCodeBlock) {
     const format: MenuItemData[] = []
     const formatCommands: Array<[string, string, string?]> = [
       ['toggleStrong', 'Bold', `${mod}+B`],
@@ -216,7 +379,7 @@ export const buildEditorContextMenu = (
     }
   }
 
-  if (!hasSelection) {
+  if (editable && !hasSelection) {
     const insert: MenuItemData[] = []
     if (actions.available('createTable')) {
       insert.push({
@@ -241,7 +404,7 @@ export const buildEditorContextMenu = (
   if (hasSelection) {
     items.push(
       {
-        label: `Find “${truncate(target.selection, 24)}”`,
+        label: L('linkmenu.find_selection', 'Find “{{text}}”', { text: truncate(target.selection, 24) }),
         value: 'find-selection',
         shortcut: `${mod}+F`,
         handler: () => actions.findInDocument(target.selection),
@@ -254,7 +417,7 @@ export const buildEditorContextMenu = (
     )
   } else {
     items.push({
-      label: 'Find in document',
+      label: L('linkmenu.find', 'Find in document'),
       value: 'find',
       shortcut: `${mod}+F`,
       handler: () => actions.findInDocument(''),
@@ -279,7 +442,7 @@ export const buildEditorContextMenu = (
     }
   }
 
-  if (hasSelection && actions.available('insertText')) {
+  if (editable && hasSelection && actions.available('insertText')) {
     const lines = target.selection.split('\n').filter((line) => line.trim().length > 0)
     if (lines.length > 1) {
       items.push({
@@ -352,7 +515,7 @@ export const buildEditorContextMenu = (
     }
   }
 
-  if (!hasSelection && actions.available('insertText')) {
+  if (editable && !hasSelection && actions.available('insertText')) {
     items.push({
       label: 'Insert today’s date',
       value: 'insert-date',
@@ -363,8 +526,13 @@ export const buildEditorContextMenu = (
   if (target.filePath) {
     items.push(
       divider,
-      { label: 'Reveal in Finder', value: 'reveal', handler: actions.revealInFinder },
-      { label: 'Copy file path', value: 'copy-path', handler: () => actions.copy(target.filePath!) },
+      { label: L('linkmenu.reveal', 'Reveal in Finder'), value: 'reveal', handler: actions.revealInFinder },
+      { label: L('linkmenu.copy_file_path', 'Copy file path'), value: 'copy-path', handler: () => actions.copy(target.filePath!) },
+      {
+        label: L('linkmenu.copy_relative_path', 'Copy relative path'),
+        value: 'copy-relative-path',
+        handler: () => actions.copy(relativePath(relativeBase, target.filePath!)),
+      },
     )
   }
 
@@ -374,18 +542,20 @@ export const buildEditorContextMenu = (
 /** Reads the right-click target out of the DOM event. */
 export const readEditorContextTarget = (
   event: { target: EventTarget | null },
-  options: { selection: string; filePath?: string; documentText?: string },
+  options: { selection: string; filePath?: string; documentText?: string; rootPath?: string },
 ): EditorContextTarget => {
   const element = event.target instanceof Element ? event.target : null
-  const anchor = element?.closest('a[href]') as HTMLAnchorElement | null
+  const link = linkFromElement(element)
   const image = element?.closest('img') as HTMLImageElement | null
 
   return {
     selection: options.selection,
     filePath: options.filePath,
+    rootPath: options.rootPath,
     documentText: options.documentText,
-    link: anchor ? { href: anchor.getAttribute('href') || '', text: anchor.textContent || '' } : undefined,
+    link: link ? { href: link.href, text: link.text, wiki: link.wiki } : undefined,
     image: image ? { src: image.getAttribute('src') || '' } : undefined,
+    editable: Boolean(element?.closest('[contenteditable="true"]')),
     inCodeBlock: Boolean(element?.closest('.cm-editor, pre')),
     inTable: Boolean(element?.closest('td, th')),
   }

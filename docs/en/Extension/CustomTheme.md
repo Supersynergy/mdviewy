@@ -1,10 +1,10 @@
 # Custom Theme
 
-mdviewy supports custom themes, and you can also share your themes with others.
+MDMaster supports custom themes, and you can also share your themes with others.
 
 ## Develop Environment
 
-- mdviewy > 0.7.0
+- MDMaster > 0.7.0
 - nodejs >= 18.x
 - pnpm >= 7.x
 
@@ -18,7 +18,7 @@ For a shareable package, use the repository's current Yarn toolchain and expose 
 
 ### 2. Edit theme files
 
-Open mdviewy, click `Settings`, you can see `path`, Open this path folder, create `themes` folder in `.mdviewy` folder, and then create your theme folder in `themes` folder, e.g. `mdviewy-theme-template`.
+Open MDMaster, click `Settings`, you can see `path`, Open this path folder, create `themes` folder in `.mdviewy` folder, and then create your theme folder in `themes` folder, e.g. `mdviewy-theme-template`.
 
 You can edit `rollup.config.js` to change the theme build files output.
 
@@ -34,7 +34,7 @@ output: {
 },
 ```
 
-change your theme, reload mdviewy to see the effect.
+change your theme, reload MDMaster to see the effect.
 
 ## Share your theme
 
@@ -42,7 +42,7 @@ After completing theme development, you can share your theme with other users in
 
 ### Submit to Theme Store
 
-If you want more users to use your theme, you can submit it to mdviewy's official theme store:
+If you want more users to use your theme, you can submit it to MDMaster's official theme store:
 
 1. **Prepare your theme**
    - Ensure the theme is fully functional and tested
@@ -51,7 +51,7 @@ If you want more users to use your theme, you can submit it to mdviewy's officia
    - Create a release on GitHub
 
 2. **Submit to community theme list**
-   Edit the `community-themes.json` file in the project root directory and add your theme information:
+   Edit the `apps/desktop/src/assets/community-themes.json` file and add your theme information:
 
 ```json
 {

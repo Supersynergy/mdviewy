@@ -135,6 +135,22 @@ struct Heartbeat {
     strikes: u8,
 }
 
+const HEARTBEAT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(150);
+
+impl Heartbeat {
+    fn poll(&mut self, now: std::time::Instant, active: bool) -> u8 {
+        if !active {
+            self.seen = now;
+            self.strikes = 0;
+        } else if now.duration_since(self.seen) < HEARTBEAT_TIMEOUT {
+            self.strikes = 0;
+        } else {
+            self.strikes = self.strikes.saturating_add(1);
+        }
+        self.strikes
+    }
+}
+
 fn heartbeats() -> &'static Mutex<std::collections::HashMap<String, Heartbeat>> {
     static HB: std::sync::OnceLock<Mutex<std::collections::HashMap<String, Heartbeat>>> =
         std::sync::OnceLock::new();
@@ -172,16 +188,19 @@ pub fn spawn_webview_watchdog(app: tauri::AppHandle) {
 
     tauri::async_runtime::spawn(async move {
         const INTERVAL: Duration = Duration::from_secs(30);
-        const DEAD_AFTER: Duration = Duration::from_secs(150);
+        let mut last_check = Instant::now();
         loop {
             tokio::time::sleep(INTERVAL).await;
             let now = Instant::now();
+            // A suspended host also pauses JS; allow a new heartbeat after wake.
+            let resumed = now.duration_since(last_check) > INTERVAL * 2;
+            last_check = now;
             for (label, window) in app.webview_windows() {
-                // Hidden/minimized windows are App-Nap candidates — their
-                // timers legitimately stop; that is not a dead renderer.
-                if !window.is_visible().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
-                    continue;
-                }
+                // Visible background windows can also have their JS timers paused.
+                let active = !resumed
+                    && window.is_visible().unwrap_or(false)
+                    && !window.is_minimized().unwrap_or(true)
+                    && window.is_focused().unwrap_or(false);
                 let strikes = {
                     let mut map = match heartbeats().lock() {
                         Ok(m) => m,
@@ -191,13 +210,7 @@ pub fn spawn_webview_watchdog(app: tauri::AppHandle) {
                         seen: now,
                         strikes: 0,
                     });
-                    if now.duration_since(hb.seen) < DEAD_AFTER {
-                        hb.strikes = 0;
-                        0
-                    } else {
-                        hb.strikes += 1;
-                        hb.strikes
-                    }
+                    hb.poll(now, active)
                 };
                 if strikes == 0 {
                     continue;
@@ -210,7 +223,7 @@ pub fn spawn_webview_watchdog(app: tauri::AppHandle) {
                 }
                 tracing::warn!(
                     "webview watchdog: '{label}' heartbeat silent >{}s (strike {strikes}) — reloading",
-                    DEAD_AFTER.as_secs()
+                    HEARTBEAT_TIMEOUT.as_secs()
                 );
                 let _ = window.eval("window.location.reload()");
             }
@@ -240,6 +253,31 @@ pub fn init_tracing() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_window_gets_a_full_grace_period_on_return() {
+        let start = std::time::Instant::now();
+        let mut hb = Heartbeat {
+            seen: start,
+            strikes: 2,
+        };
+        let returned = start + HEARTBEAT_TIMEOUT * 4;
+        assert_eq!(hb.poll(returned, false), 0);
+        assert_eq!(hb.poll(returned + HEARTBEAT_TIMEOUT / 2, true), 0);
+        assert_eq!(hb.poll(returned + HEARTBEAT_TIMEOUT, true), 1);
+    }
+
+    #[test]
+    fn suspended_watchdog_resets_an_active_windows_deadline() {
+        let start = std::time::Instant::now();
+        let mut hb = Heartbeat {
+            seen: start,
+            strikes: 0,
+        };
+        let wake = start + HEARTBEAT_TIMEOUT * 2;
+        assert_eq!(hb.poll(wake, false), 0);
+        assert_eq!(hb.poll(wake + HEARTBEAT_TIMEOUT / 2, true), 0);
+    }
 
     #[test]
     fn append_line_creates_dir_and_file() {

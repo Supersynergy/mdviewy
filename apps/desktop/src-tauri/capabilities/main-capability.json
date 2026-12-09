@@ -14,6 +14,7 @@
     "core:window:allow-set-fullscreen",
     "core:window:allow-set-theme",
     "core:window:allow-minimize",
+    "core:window:allow-set-focus",
     "core:window:allow-close",
     "core:window:allow-destroy",
     "core:webview:allow-set-webview-zoom",

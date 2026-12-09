@@ -83,4 +83,35 @@ describe('GitHub Markdown preview helpers', () => {
     expect(html).not.toContain('<script')
     await act(async () => root.unmount())
   })
+
+  it('renders YAML frontmatter as a metadata bar without raw horizontal rules', async () => {
+    const fixture = `---
+source: " Sample Book - Edition .pdf"
+pages: 320
+---
+
+# Sample Book
+
+## Page 2`
+    const container = document.createElement('div')
+    const root = createRoot(container)
+    await act(async () => {
+      root.render(
+        createElement(
+          ThemeProvider,
+          { theme: { accentColor: '#166870', borderColor: '#d0d7de' } },
+          createElement(GitHubMarkdownPreview, {
+            content: fixture,
+            filePath: '/books/ Sample Book - Edition .md',
+          }),
+        ),
+      )
+    })
+
+    expect(container.querySelector('[data-testid="preview-frontmatter"]')?.textContent).toContain('320')
+    expect(container.querySelector('h1')?.textContent).toBe('Sample Book')
+    expect(container.querySelector('h2')?.textContent).toBe('Page 2')
+    expect(container.querySelector('hr')).toBeNull()
+    await act(async () => root.unmount())
+  })
 })

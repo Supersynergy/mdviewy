@@ -11,7 +11,7 @@ export const EmptyState = memo(() => {
   return (
     <Container className='w-full h-full'>
       <div className='hero'>
-        <svg className='logo-mark' viewBox='0 0 1024 1024' role='img' aria-label='mdviewy'>
+        <svg className='logo-mark' viewBox='0 0 1024 1024' role='img' aria-label='MDMaster'>
           <defs>
             <linearGradient id='tile-empty' x1='120' y1='70' x2='900' y2='960' gradientUnits='userSpaceOnUse'>
               <stop offset='0' stopColor='#0D2C35' />
@@ -37,7 +37,7 @@ export const EmptyState = memo(() => {
           <rect x='332' y='620' width='360' height='232' rx='42' fill='#FFFFFF' />
           <path fill='#0D6D70' d='m411 700 36-36 65 65 65-65 36 36-101 101-101-101Z' />
         </svg>
-        <h1 className='app-title'>mdviewy</h1>
+        <h1 className='app-title'>MDMaster</h1>
         <p className='tagline'>Your Markdown. Your files. Your flow.</p>
 
         <div className='primary-actions'>

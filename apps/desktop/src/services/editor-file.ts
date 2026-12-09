@@ -1,5 +1,6 @@
-import { getFileObject } from '@/helper/files'
+import { getFileObject, getFileObjectByPath } from '@/helper/files'
 import { createFile } from '@/helper/filesys'
+import { initialFileContent } from '@/services/file-info'
 import { useEditorStateStore, useEditorStore } from '@/stores'
 import i18n from 'i18next'
 
@@ -14,26 +15,31 @@ export const addNewMarkdownFileEdit = async (params: AddNewMarkdownFileEditParam
 
 interface AddExistingMarkdownFileEditParams {
   fileName: string
-  content: string
+  content?: string
   path: string
+  verifiedText?: boolean
 }
 
 export const addExistingMarkdownFileEdit = async (params: AddExistingMarkdownFileEditParams) => {
-  await addNewMarkdownFileEdit(params)
+  return addMarkdownFileEdit(params)
 }
 
 interface AddMarkdownFileEditParams {
   fileName: string
-  content: string
+  content?: string
   path?: string
+  verifiedText?: boolean
 }
 
 export const addMarkdownFileEdit = async (params: AddMarkdownFileEditParams) => {
-  const { fileName } = params
+  const { fileName, content, ...file } = params
   const newFile = createFile({
+    ...getFileObjectByPath(file.path),
+    ...file,
     name: fileName,
-    ...params,
+    content: file.path ? undefined : content,
   })
+  if (file.path && content !== undefined) initialFileContent.set(newFile, content)
   const { addOpenedFile, setActiveId } = useEditorStore.getState()
   const { setIdStateMap } = useEditorStateStore.getState()
 
@@ -54,6 +60,7 @@ export const addMarkdownFileEdit = async (params: AddMarkdownFileEditParams) => 
       hasUnsavedChanges: false,
     })
   }
+  return newFile.id
 }
 
 export const addEmptyEditorTab = async () => {

@@ -52,7 +52,7 @@ export default function Index({
 
   return (
     <>
-      <SeoHead title='mdviewy'>
+      <SeoHead title='MDMaster'>
         <meta name='robots' content='noodp' />
       </SeoHead>
 
@@ -101,7 +101,7 @@ export default function Index({
                   <MacButton yellow={true} />
                   <MacButton green={true} />
                 </MacButtons>
-                <MacTitle>mdviewy</MacTitle>
+                <MacTitle>MDMaster</MacTitle>
               </MacTitleBar>
               <EditorTabs>
                 <EditorTab
@@ -166,8 +166,8 @@ export default function Index({
         <Footer>
           <FooterContent>
             <FooterLogoContainer>
-              <FooterLogo src='/logo.svg' alt='mdviewy' />
-              <FooterAppName>mdviewy</FooterAppName>
+              <FooterLogo src='/logo.svg' alt='MDMaster' />
+              <FooterAppName>MDMaster</FooterAppName>
             </FooterLogoContainer>
             <FooterLinksRow>
               <FooterLinkItem href='https://github.com/Supersynergy/mdviewy' target='_blank'>

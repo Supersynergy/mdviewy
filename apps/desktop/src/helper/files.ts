@@ -7,11 +7,21 @@ export const pathEntries: IEntries = {}
 
 export const saveOpenedEditorEntries: Record<string, () => Promise<void>> = {}
 
+// A second autosave must read the latest editor state after the first write settles.
+export function createSaveQueue() {
+  let tail = Promise.resolve()
+  return (write: () => Promise<void>) => {
+    const next = tail.then(write)
+    tail = next.catch(() => {})
+    return next
+  }
+}
+
 export function setSaveOpenedEditorEntries(id: string, saveHandler: () => Promise<void>): void {
   saveOpenedEditorEntries[id] = saveHandler
 }
 
-export function getSaveOpenedEditorEntries(id: string): (() => void) | undefined {
+export function getSaveOpenedEditorEntries(id: string): (() => Promise<void>) | undefined {
   return saveOpenedEditorEntries[id]
 }
 

@@ -2,7 +2,7 @@ import { EVENT } from '@/constants'
 import { captureError } from '@/errorReporting'
 import { clipboardRead } from '@/helper/clipboard'
 import bus from '@/helper/eventBus'
-import {
+import { createSaveQueue,
   delSaveOpenedEditorEntries,
   getFileObject,
   setSaveOpenedEditorEntries,
@@ -16,15 +16,28 @@ import {
   getFolderPathFromPath,
 } from '@/helper/filesys'
 import { FileTypeConfig, isTextfileType } from '@/helper/fileTypeHandler'
-import { logger } from '@/helper/logger'
+import {
+  classifyMarkdownSize,
+  formatDocSizeLabel,
+  LARGE_WYSIWYG_NODE_SIZE,
+  type LargeModeReason,
+  recommendedModeForMarkdown,
+} from '@/helper/largeMarkdown'
 import { analyzeMarkdownContent } from '@/helper/markdownInsights'
 import { normalizeMarkdownSource } from '@/helper/markdownText'
-import { expandHome, findPathCandidates, pathLabel, resolveAgainst } from '@/helper/pathCandidates'
+import {
+  expandHome,
+  expandUserPath,
+  findPathCandidates,
+  pathLabel,
+  resolveAgainst,
+} from '@/helper/pathCandidates'
 import { speak, speechEngines, stopSpeaking, type SpeechEngine } from '@/helper/speech'
 import { openTerminalAt, shellQuote } from '@/helper/terminal'
 import { printActiveDocument } from '@/helper/printDocument'
 import { debounce, type DebouncedFunc, throttle } from '@/helper/timing'
 import { useEditorKeybindingStore } from '@/hooks/useKeyboard'
+import { getFileContent, initialFileContent } from '@/services/file-info'
 import { useCommandStore, useEditorStateStore, useEditorStore } from '@/stores'
 import useAppSettingStore from '@/stores/useAppSettingStore'
 import useEditorCounterStore from '@/stores/useEditorCounterStore'
@@ -32,7 +45,7 @@ import useEditorViewTypeStore from '@/stores/useEditorViewTypeStore'
 import useOpenedCacheStore from '@/stores/useOpenedCacheStore'
 import { invoke } from '@tauri-apps/api/core'
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
-import { openPath, openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
+import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { save } from '@tauri-apps/plugin-dialog'
 import classNames from 'classnames'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -52,13 +65,23 @@ import {
 import { toast } from 'zens'
 import { toggleContextMenu } from '@/components/ui-v2/ContextMenu'
 import { buildEditorContextMenu, readEditorContextTarget } from './editorContextMenu'
-import { isDangerousExecPath, resolveLocalHref } from '@/helper/localLink'
+import { resolveLocalHref } from '@/helper/localLink'
+import {
+  ANCHOR_EVENT,
+  copyImageToClipboard,
+  openLinkHref,
+  openWikiLink,
+  openWithDefaultApp,
+  type AnchorRequest,
+} from '@/services/linkOpener'
 import { installSublimeSourceEditing } from './sublimeSourceEditing'
 import { applySourceLanguage } from './sourceLanguage'
 import { createWysiwygDelegateOptions } from './createWysiwygDelegateOptions'
 import { createMdviewyWysiwygDelegate } from './createMdviewyWysiwygDelegate'
 import { EditorWrapper, normalizeEditorContentWidth } from './EditorWrapper'
 import { installHandoffEditing } from './handoffEditing'
+import { installSourceLinks } from './sourceLinks'
+import { findRenderedHeading, findSourceHeading } from './anchorScroll'
 import { GitHubMarkdownPreview, requiresSourceSafeEditing } from './GitHubMarkdownPreview'
 import { WarningHeader } from './styles'
 
@@ -72,12 +95,6 @@ type SaveHandlerParams = {
   saveAs?: boolean
   onSuccess?: () => void
   onFinally?: () => void
-}
-
-enum TextEditorStatus {
-  LOADING,
-  SUCCESS,
-  NOTEXIST,
 }
 
 export const sourceCodeCodemirrorViewMap: Map<string, MfCodemirrorView> = new Map()
@@ -96,6 +113,14 @@ function TextEditor(props: TextEditorProps) {
           onCodemirrorViewLoad: (cmView) => {
             installSublimeSourceEditing(cmView)
             installHandoffEditing(cmView, curFile.name)
+            installSourceLinks(cmView, {
+              docPath: () => getFileObject(id)?.path,
+              expand: expandUserPath,
+              exists: (path) => invoke<boolean>('file_exists', { filePath: path }),
+              open: (href, wiki) => {
+                void (wiki ? openWikiLink(href) : openLinkHref(href))
+              },
+            })
             applySourceLanguage(cmView, curFile.name)
             sourceCodeCodemirrorViewMap.set(id, cmView)
           },
@@ -106,7 +131,7 @@ function TextEditor(props: TextEditorProps) {
     },
     [id],
   )
-  const [status, setStatus] = useState(TextEditorStatus.LOADING)
+  const [loadError, setLoadError] = useState<string>()
 
   const { setEditorDelegate, setEditorCtx, getEditorContent, insertNodeToFolderData } =
     useEditorStore()
@@ -117,6 +142,7 @@ function TextEditor(props: TextEditorProps) {
     (state) => state.editorViewTypeMap.get(id) ?? fileTypeConfig.defaultMode,
   )
   const [content, setContent] = useState<string>()
+  const [largeDocNotice, setLargeDocNotice] = useState<LargeModeReason | null>(null)
   const [voices, setVoices] = useState<SpeechEngine[]>([])
   const [delegate, setDelegate] = useState(() =>
     // Non-textfile types (e.g. RTF) reach this editor only through an explicit
@@ -128,7 +154,15 @@ function TextEditor(props: TextEditorProps) {
   )
 
   const debounceSaveHandlerCacheRef = useRef<DebouncedFunc<() => Promise<void>>>(null)
-  const noFileSaveingRef = useRef(false)
+  const [enqueueSave] = useState(createSaveQueue)
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      debounceSaveHandlerCacheRef.current?.cancel()
+    }
+  }, [])
   const editorRef = useRef<EditorRef>(null)
   const editorContextRef = useRef<EditorChangeEventParams>(null)
 
@@ -142,9 +176,22 @@ function TextEditor(props: TextEditorProps) {
     [id],
   )
 
-  const debounceUpdateEditorCounter = useMemo(
-    () => debounce(updateEditorCounter, 150),
-    [updateEditorCounter],
+  const updateEditorCounterFromDoc = useCallback(
+    (doc: EditorChangeEventParams['state']['doc']) => {
+      // Avoid running expensive WYSIWYG Markdown serialization on large docs
+      // solely to refresh the status-bar counters.
+      if (typeof doc?.nodeSize === 'number' && doc.nodeSize > LARGE_WYSIWYG_NODE_SIZE) {
+        updateEditorCounter(doc.textBetween(0, doc.content.size, '\n'))
+        return
+      }
+      updateEditorCounter(delegate.docToString(doc))
+    },
+    [delegate, updateEditorCounter],
+  )
+
+  const debounceUpdateEditorCounterFromDoc = useMemo(
+    () => debounce(updateEditorCounterFromDoc, 300),
+    [updateEditorCounterFromDoc],
   )
 
   const refreshTocSoon = useCallback(() => {
@@ -166,7 +213,7 @@ function TextEditor(props: TextEditorProps) {
   })
 
   useUnmount(() => {
-    debounceUpdateEditorCounter.cancel()
+    debounceUpdateEditorCounterFromDoc.cancel()
     useEditorCounterStore.getState().deleteEditorCounter({ id })
     // Path-stable ids mean a reopened file would briefly see the destroyed
     // view — drop the reference on unmount.
@@ -176,175 +223,134 @@ function TextEditor(props: TextEditorProps) {
     delIdStateMap(id)
   })
 
+  const filePath = curFile.path
+  const savedPathRef = useRef<string>(undefined)
+  // Snapshot before the first effect, including React's StrictMode replay.
+  const [initialDocument] = useState(() => ({
+    file: curFile,
+    path: filePath,
+    content: initialFileContent.get(curFile),
+  }))
+  const preloadedContent = filePath === initialDocument.path ? initialDocument.content : undefined
+  const unsavedContent = filePath ? undefined : curFile.content
+  const isMarkdown = fileTypeConfig.type === 'markdown'
+
   useLayoutEffect(() => {
+    if (filePath && filePath === savedPathRef.current) return
     let cancelled = false
+    setLoadError(undefined)
+    initialFileContent.delete(initialDocument.file)
     const init = async () => {
-      const file = curFile
-      const t0 = import.meta.env.DEV ? performance.now() : 0
-      if (file.path) {
-        // Single IPC roundtrip — `get_file_content` already returns NotFound
-        // for missing paths.
-        const res = await invoke<FileSysResult>('get_file_content', {
-          filePath: file.path,
-        })
-        if (cancelled) return
-        if (import.meta.env.DEV) {
-          // eslint-disable-next-line no-console
-          console.log(
-            `[mdviewy.open] ${file.name || file.path} ipc=${(performance.now() - t0).toFixed(1)}ms bytes=${res.content?.length ?? 0}`,
-          )
-        }
-        if (res.code === FileResultCode.NotFound) {
-          setStatus(TextEditorStatus.NOTEXIST)
-          return
-        }
-        if (res.code !== FileResultCode.Success) {
-          toast.error(res.content)
-          return
-        }
-        const normalized = normalizeMarkdownSource(res.content)
-        setContent(normalized)
-        updateEditorCounter(normalized)
-        void useOpenedCacheStore.getState().addRecentDocument({
-          path: file.path,
-          name: file.name || getFileNameFromPath(file.path) || file.path,
-        })
-      } else if (file.content !== undefined) {
-        const normalized = normalizeMarkdownSource(file.content)
-        setContent(normalized)
-        updateEditorCounter(normalized)
-      }
-
-      if (!cancelled) {
-        setStatus(TextEditorStatus.SUCCESS)
-        refreshTocSoon()
-      }
-    }
-    init()
-    return () => {
-      cancelled = true
-    }
-  }, [delegate, curFile, refreshTocSoon, setEditorDelegate, updateEditorCounter])
-
-  const saveHandler = useCallback(
-    async (params: SaveHandlerParams = {}) => {
-      const { onSuccess, onFinally } = params
-      const runFinally = () => {
-        onFinally?.()
-      }
-      const runSuccess = () => {
-        try {
-          onSuccess?.()
-        } finally {
-          runFinally()
-        }
-      }
-
-      if (!active && !params.active) {
-        runFinally()
-        return
-      }
-      const curFile = getFileObject(id)
-      if (!curFile) {
-        runFinally()
-        return
-      }
-
-      const { idStateMap, setIdStateMap } = useEditorStateStore.getState()
-
-      const curEditorState = idStateMap.get(curFile.id)
-
-      if (!curEditorState?.hasUnsavedChanges && !params.saveAs) {
-        runSuccess()
-        return
-      }
-
-      if (!editorContextRef.current?.state.doc && !curFile.content) {
-        // Unexpected
-        runFinally()
-        return
-      }
-
-      const fileContent = editorContextRef.current?.state.doc
-        ? delegate.docToString(editorContextRef.current.state.doc)
-        : curFile.content
-
-      logger.info('editorContent', fileContent)
-
       try {
-        if (!curFile.path || params.saveAs) {
-          if (noFileSaveingRef.current === true) {
-            runFinally()
-            return
-          }
-
-          noFileSaveingRef.current = true
-          save({
-            title: 'Save File',
-            defaultPath: curFile.name ?? `${t('file.untitled')}.md`,
-          })
-            .then((path) => {
-              noFileSaveingRef.current = false
-
-              if (path === null) {
-                runFinally()
-                return
-              }
-              invoke<FileSysResult>('write_file', { filePath: path, content: fileContent }).then(
-                (res) => {
-                  if (res.code !== FileResultCode.Success) {
-                    runFinally()
-                    return toast.error(res.content)
-                  }
-                  const filename = getFileNameFromPath(path)
-                  updateFileObject(curFile.id, { ...curFile, path, name: filename })
-                  insertNodeToFolderData({
-                    ...curFile,
-                    name: filename,
-                    content: fileContent,
-                    path,
-                  })
-                  setIdStateMap(curFile.id, {
-                    hasUnsavedChanges: false,
-                  })
-                  setContent(fileContent)
-                  runSuccess()
-                },
-              ).catch((error) => {
-                toast.error(String(error))
-                runFinally()
-              })
-            })
-            .catch((error) => {
-              noFileSaveingRef.current = false
-              toast.error(String(error))
-              runFinally()
-            })
-        } else {
-          invoke<FileSysResult>('write_file', {
-            filePath: curFile.path,
-            content: fileContent,
-          }).then((res) => {
-            if (res.code !== FileResultCode.Success) {
-              runFinally()
-              return toast.error(res.content)
+        let source = preloadedContent ?? unsavedContent
+        if (source === undefined && filePath) {
+          const result = await getFileContent(filePath)
+          if (cancelled) return
+          if (result.code !== FileResultCode.Success) throw new Error(result.content)
+          source = result.content
+        }
+        const loaded = isMarkdown ? normalizeMarkdownSource(source ?? '') : source ?? ''
+        if (isMarkdown) {
+          const currentMode =
+            useEditorViewTypeStore.getState().editorViewTypeMap.get(id) ??
+            fileTypeConfig.defaultMode
+          const recommendation = recommendedModeForMarkdown(loaded, currentMode)
+          setLargeDocNotice(recommendation.reason ?? null)
+          if (recommendation.mode !== currentMode) {
+            if (recommendation.mode === EditorViewType.SOURCECODE) {
+              const sourceDelegate = createDelegate(EditorViewType.SOURCECODE, fileTypeConfig.type)
+              setEditorDelegate(id, sourceDelegate)
+              setDelegate(sourceDelegate)
             }
-            setContent(fileContent)
-            setIdStateMap(curFile.id, {
-              hasUnsavedChanges: false,
-            })
-            runSuccess()
-          }).catch((error) => {
-            toast.error(String(error))
-            runFinally()
+            useEditorViewTypeStore.getState().setEditorViewType(id, recommendation.mode)
+          }
+        } else {
+          setLargeDocNotice(null)
+        }
+        setContent(loaded)
+        updateEditorCounter(loaded)
+        if (filePath) {
+          void useOpenedCacheStore.getState().addRecentDocument({
+            path: filePath,
+            name: getFileNameFromPath(filePath) || filePath,
           })
         }
       } catch (error) {
-        toast.error(String(error))
-        runFinally()
+        if (!cancelled) setLoadError(error instanceof Error ? error.message : String(error))
       }
+    }
+    void init()
+    return () => {
+      cancelled = true
+    }
+  }, [
+    filePath,
+    preloadedContent,
+    unsavedContent,
+    isMarkdown,
+    initialDocument,
+    updateEditorCounter,
+    id,
+    fileTypeConfig.defaultMode,
+    fileTypeConfig.type,
+    createDelegate,
+    setEditorDelegate,
+  ])
+
+  // Focus and editor-mode changes refresh the outline, not the disk buffer.
+  useEffect(() => {
+    if (typeof content === 'string') refreshTocSoon()
+  }, [content, refreshTocSoon])
+
+  const saveHandler = useCallback(
+    async (params: SaveHandlerParams = {}) => {
+      if (!active && !params.active) {
+        params.onFinally?.()
+        return
+      }
+      return enqueueSave(async () => {
+        try {
+          if (!mounted.current) return
+          const file = getFileObject(id)
+          if (!file) return
+          const { idStateMap, setIdStateMap } = useEditorStateStore.getState()
+          if (!idStateMap.get(id)?.hasUnsavedChanges && !params.saveAs) {
+            params.onSuccess?.()
+            return
+          }
+          const doc = editorContextRef.current?.state.doc
+          const fileContent = doc ? delegate.docToString(doc) : content ?? file.content
+          if (fileContent === undefined) return
+          const needsPath = !file.path || params.saveAs
+          const path = needsPath
+            ? await save({ title: 'Save File', defaultPath: file.name ?? `${t('file.untitled')}.md` })
+            : file.path
+          if (!path) return
+          const result = await invoke<FileSysResult>('write_file', { filePath: path, content: fileContent })
+          if (result.code !== FileResultCode.Success) {
+            toast.error(result.content)
+            return
+          }
+          if (needsPath) {
+            savedPathRef.current = path
+            const name = getFileNameFromPath(path)
+            updateFileObject(id, { ...file, path, name })
+            insertNodeToFolderData({ ...file, name, path })
+          }
+          // Do not mark edits made while the dialog or write was pending as saved.
+          if (doc === editorContextRef.current?.state.doc) {
+            setContent(fileContent)
+            setIdStateMap(id, { hasUnsavedChanges: false })
+            params.onSuccess?.()
+          }
+        } catch (error) {
+          toast.error(String(error))
+        } finally {
+          params.onFinally?.()
+        }
+      })
     },
-    [active, id, delegate, t, insertNodeToFolderData],
+    [active, content, id, delegate, t, insertNodeToFolderData, enqueueSave],
   )
 
   const debounceSave = useMemo(() => {
@@ -395,18 +401,26 @@ function TextEditor(props: TextEditorProps) {
   useEffect(() => {
     const cb = throttle((payload: EditorViewType) => {
       if (active) {
-        const nextView =
-          payload === EditorViewType.WYSIWYG && requiresSourceSafeEditing(content || '')
-            ? EditorViewType.SOURCECODE
-            : payload
-        if (nextView !== payload) {
+        const currentContent = content || ''
+        const sizeClass = isMarkdown ? classifyMarkdownSize(currentContent) : 'normal'
+        let nextView = payload
+        if (payload === EditorViewType.WYSIWYG && sizeClass !== 'normal') {
+          nextView = EditorViewType.SOURCECODE
+          toast.info(
+            `Large Markdown (${formatDocSizeLabel(currentContent.length)}) — opened Source mode for fast editing.`,
+          )
+        } else if (payload === EditorViewType.WYSIWYG && requiresSourceSafeEditing(currentContent)) {
+          nextView = EditorViewType.SOURCECODE
           toast.error('This document uses GitHub syntax. Opened Source mode to preserve it safely.')
         }
         if (editorTypeSwitchingRef.current) {
           return
         }
 
-        if (editorRef.current?.getType() === nextView) {
+        const currentView =
+          useEditorViewTypeStore.getState().editorViewTypeMap.get(curFile.id) ??
+          fileTypeConfig.defaultMode
+        if (currentView === nextView) {
           return
         }
 
@@ -414,23 +428,19 @@ function TextEditor(props: TextEditorProps) {
         bus.emit(EVENT.app_save, {
           onSuccess: () => {
             if (nextView === EditorViewType.SOURCECODE) {
-              const sourceCodeDelegate = createSourceCodeDelegate({
-                disableAllBuildInShortcuts: true,
-                overrideShortcutMap: useEditorKeybindingStore.getState().editorKeybingMap,
-                clipboardReadFunction: clipboardRead,
-                onCodemirrorViewLoad: (cmView) => {
-                  installSublimeSourceEditing(cmView)
-                  installHandoffEditing(cmView, curFile.name)
-                  applySourceLanguage(cmView, curFile.name)
-                  sourceCodeCodemirrorViewMap.set(curFile.id, cmView)
-                  setTimeout(() => {
-                    execute('app:toc_refresh')
-                  })
-                },
-              })
+              const sourceCodeDelegate = createDelegate(
+                EditorViewType.SOURCECODE,
+                fileTypeConfig.type,
+              )
               setEditorDelegate(curFile.id, sourceCodeDelegate)
               setDelegate(sourceCodeDelegate)
+              debounceRefreshToc()
             } else if (nextView === EditorViewType.PREVIEW) {
+              const latestDoc = editorContextRef.current?.state.doc
+              if (latestDoc) {
+                setContent(delegate.docToString(latestDoc))
+              }
+              editorContextRef.current = null
               debounceRefreshToc()
             } else {
               const wysiwygDelegate = createMdviewyWysiwygDelegate(
@@ -442,6 +452,7 @@ function TextEditor(props: TextEditorProps) {
             }
             useEditorViewTypeStore.getState().setEditorViewType(curFile.id, nextView)
             editorRef.current?.toggleType(nextView)
+            refreshTocSoon()
           },
           onFinally: () => {
             editorTypeSwitchingRef.current = false
@@ -456,7 +467,21 @@ function TextEditor(props: TextEditorProps) {
       cb.cancel()
       bus.detach('editor_toggle_type', cb)
     }
-  }, [active, content, curFile, execute, setEditorDelegate, getEditorContent, debounceRefreshToc])
+  }, [
+    active,
+    content,
+    curFile,
+    createDelegate,
+    delegate,
+    execute,
+    fileTypeConfig.defaultMode,
+    fileTypeConfig.type,
+    isMarkdown,
+    refreshTocSoon,
+    setEditorDelegate,
+    getEditorContent,
+    debounceRefreshToc,
+  ])
 
   useEffect(() => {
     const exportImageHandler = async () => {
@@ -505,7 +530,13 @@ function TextEditor(props: TextEditorProps) {
           if (!path) return
 
           const n = toast.loading(t('contextmenu.editor_tab.export_html') + '...')
-          const res = await editorRef.current?.exportHtml()
+          const previewHtml = document.querySelector(
+            '[data-mdviewy-active-editor="true"] [data-testid="github-markdown-preview"]',
+          )?.innerHTML
+          const res =
+            editorViewType === EditorViewType.PREVIEW
+              ? previewHtml ?? ''
+              : await editorRef.current?.exportHtml()
           const scStyled = document.head.querySelectorAll('style[data-styled]')
 
           const html = `
@@ -599,39 +630,63 @@ function TextEditor(props: TextEditorProps) {
     }
   }, [active, saveHandler])
 
+  useEffect(() => {
+    if (!active) return
+
+    const scrollTo = (anchor: string): boolean => {
+      if (!anchor) {
+        document.querySelector('#editor-panel')?.scrollTo({ top: 0, behavior: 'smooth' })
+        return true
+      }
+
+      if (editorViewType === EditorViewType.SOURCECODE) {
+        const cm = sourceCodeCodemirrorViewMap.get(id)?.cm
+        if (!cm) return false
+        const lines = Array.from({ length: cm.state.doc.lines }, (_, i) => cm.state.doc.line(i + 1).text)
+        const heading = findSourceHeading(lines, anchor)
+        if (!heading) return false
+        cm.dispatch({
+          selection: { anchor: cm.state.doc.line(heading.line + 1).from },
+          scrollIntoView: true,
+        })
+        cm.focus()
+        return true
+      }
+
+      const surface = document.querySelector('[data-mdviewy-active-editor="true"]')
+      const root =
+        editorViewType === EditorViewType.PREVIEW
+          ? surface?.querySelector('[data-testid="github-markdown-preview"]')
+          : surface?.querySelector('.ProseMirror')
+      const heading = root ? findRenderedHeading(root, anchor) : undefined
+      if (!heading) return false
+      heading.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      return true
+    }
+
+    const onAnchor = (event: Event) => {
+      const request = (event as CustomEvent<AnchorRequest>).detail
+      if (!request || request.handled) return
+      if (request.path && getFileObject(id)?.path !== request.path) return
+      if (scrollTo(request.anchor)) request.handled = true
+    }
+
+    window.addEventListener(ANCHOR_EVENT, onAnchor)
+    return () => window.removeEventListener(ANCHOR_EVENT, onAnchor)
+  }, [active, id, editorViewType])
+
+  // Links are opened by the document-level hook (useLinkInteractions); this
+  // handler only returns focus to the editor when the margin is clicked.
   const handleWrapperClick: React.MouseEventHandler<HTMLDivElement> = useCallback(
     (e) => {
-      const anchor = (e.target as HTMLElement).closest?.('a[href]') as HTMLAnchorElement | null
-      if (anchor && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault()
-        const href = anchor.getAttribute('href') || ''
-        if (/^(https?:|mailto:)/i.test(href)) {
-          void openUrl(href)
-        } else {
-          const localPath = resolveLocalHref(href, curFile?.path)
-          if (localPath) {
-            void import('@/services/openPaths').then(({ openPathInApp }) =>
-              openPathInApp(localPath).then((opened) => {
-                if (opened) return
-                if (isDangerousExecPath(localPath)) {
-                  toast.error(`Not opened: ${localPath.split('/').pop()} would execute on open`)
-                  return
-                }
-                void openPath(localPath).catch(() => toast.error(`Cannot open ${localPath}`))
-              }),
-            )
-          }
-        }
-        return
-      }
       if (
         (e.target as HTMLElement)?.id === 'editorarea-wrapper' ||
         (e.target as HTMLElement).parentElement?.id === 'editorarea-wrapper'
       ) {
-        delegate.manager.view.focus()
+        ;(delegate as any)?.manager?.view?.focus?.()
       }
     },
-    [delegate.manager.view, curFile?.path],
+    [delegate],
   )
 
   /**
@@ -659,11 +714,12 @@ function TextEditor(props: TextEditorProps) {
         selection,
         filePath: file?.path,
         documentText,
+        rootPath: useEditorStore.getState().getRootPath() || undefined,
       })
 
       // A clicked link IS a path candidate: `[x](./a.md)` must offer the same
       // Reveal/Terminal actions as a bare path in the text.
-      if (target.link) {
+      if (target.link && !target.link.wiki) {
         const resolved = resolveLocalHref(target.link.href, file?.path)
         target.link.resolvedPath = resolved
         if (resolved && !paths.some((p) => p.path === resolved)) {
@@ -677,7 +733,7 @@ function TextEditor(props: TextEditorProps) {
         run: (command, attrs) => commands[command]?.(attrs),
         copy: (text) => {
           void writeText(text)
-          toast.success('Copied')
+          toast.success(t('linkmenu.copied', { defaultValue: 'Copied' }))
         },
         cut: () => {
           // execCommand('cut') is unreliable in WKWebView; copy, then let the
@@ -702,23 +758,8 @@ function TextEditor(props: TextEditorProps) {
         findInDocument: (query) => {
           window.dispatchEvent(new CustomEvent('mf:find_replace:open', { detail: { query } }))
         },
-        openLink: (href) => {
-          if (/^(https?:|mailto:)/i.test(href)) {
-            void openUrl(href)
-            return
-          }
-          const localPath = resolveLocalHref(href, file?.path)
-          if (!localPath) return
-          void import('@/services/openPaths').then(({ openPathInApp }) =>
-            openPathInApp(localPath).then((opened) => {
-              if (opened) return
-              if (isDangerousExecPath(localPath)) {
-                toast.error(`Not opened: ${localPath.split('/').pop()} would execute on open`)
-                return
-              }
-              void openPath(localPath).catch(() => toast.error(`Cannot open ${localPath}`))
-            }),
-          )
+        openLink: (href, wiki) => {
+          void (wiki ? openWikiLink(href) : openLinkHref(href))
         },
         openInApp: async (path) => (await import('@/services/openPaths')).openPathInApp(path),
         revealInFinder: () => {
@@ -735,12 +776,26 @@ function TextEditor(props: TextEditorProps) {
           void revealItemInDir(path).catch(() => toast.error(`Not found: ${path}`))
         },
         openPath: (path) => {
-          if (isDangerousExecPath(path)) {
-            toast.error(`Not opened: ${path.split('/').pop()} would execute on open`)
+          void openWithDefaultApp(path)
+        },
+        selectAll: () => {
+          const surface = (event.target as Element).closest('[contenteditable="true"]')
+          if (surface) {
+            ;(surface as HTMLElement).focus()
+            document.execCommand('selectAll')
             return
           }
-          void openPath(path).catch(() => toast.error(`Cannot open ${path}`))
+          const preview = (event.currentTarget as HTMLElement).querySelector(
+            '[data-testid="github-markdown-preview"]',
+          )
+          if (preview) window.getSelection()?.selectAllChildren(preview)
         },
+        copyImage: (src) => {
+          void copyImageToClipboard(src).then((ok) =>
+            ok ? toast.success(t('linkmenu.copied', { defaultValue: 'Copied' })) : toast.error(t('linkmenu.copy_image_failed', { defaultValue: 'Could not copy the image' })),
+          )
+        },
+        t: (key, fallback, params) => t(key, { defaultValue: fallback, ...params }),
         openPathInTerminal: (path) => {
           const dir = /\.[a-z0-9]+$/i.test(path) ? getFolderPathFromPath(path) : path
           if (dir) void openTerminalAt(dir).catch((error: unknown) => toast.error(String(error)))
@@ -776,12 +831,49 @@ function TextEditor(props: TextEditorProps) {
       event.stopPropagation()
       toggleContextMenu({ x: event.clientX, y: event.clientY, items })
     },
-    [id, voices],
+    [id, voices, t],
+  )
+
+  /** Context-menu key / Shift+F10: open the same menu at the caret or the focused link. */
+  const handleMenuKey: React.KeyboardEventHandler<HTMLDivElement> = useCallback(
+    (event) => {
+      if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+      const focused = event.target as Element
+      const selection = window.getSelection()
+      const caret = selection?.anchorNode
+      const inEditable = Boolean(focused.closest('[contenteditable="true"]'))
+      const element = inEditable
+        ? caret instanceof Element
+          ? caret
+          : (caret?.parentElement ?? focused)
+        : focused
+
+      let rect = inEditable && selection?.rangeCount ? selection.getRangeAt(0).getBoundingClientRect() : null
+      if (!rect || (rect.width === 0 && rect.height === 0 && rect.x === 0 && rect.y === 0)) {
+        rect = element.getBoundingClientRect()
+      }
+
+      event.preventDefault()
+      handleContextMenu({
+        target: element,
+        currentTarget: event.currentTarget,
+        clientX: rect.left,
+        clientY: rect.bottom,
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      } as unknown as React.MouseEvent<HTMLDivElement>)
+    },
+    [handleContextMenu],
   )
 
   const editorProps: MfEditorProps = useMemo(
     () => ({
-      initialType: isTextfileType(fileTypeConfig) ? fileTypeConfig?.defaultMode : editorViewType,
+      initialType:
+        editorViewType === EditorViewType.PREVIEW
+          ? fileTypeConfig.defaultMode
+          : isTextfileType(fileTypeConfig)
+            ? editorViewType
+            : editorViewType,
       content: content!,
       delegate,
       style: {
@@ -817,7 +909,17 @@ function TextEditor(props: TextEditorProps) {
         },
       },
     }),
-    [content, delegate, setEditorCtx, id, active, settingData, fileTypeConfig, refreshTocSoon],
+    [
+      content,
+      delegate,
+      editorViewType,
+      setEditorCtx,
+      id,
+      active,
+      settingData,
+      fileTypeConfig,
+      refreshTocSoon,
+    ],
   )
 
   const centerActiveCursor = useCallback(() => {
@@ -859,13 +961,13 @@ function TextEditor(props: TextEditorProps) {
   const handleChange: EditorChangeHandler = useCallback(
     (params) => {
       const { tr, helpers } = params
-      debounceUpdateEditorCounter(delegate.docToString(params.state.doc))
 
       if (!active) return
       editorContextRef.current = params
       centerActiveCursor()
 
       if (tr?.docChanged && !tr.getMeta('APPLY_MARKS')) {
+        debounceUpdateEditorCounterFromDoc(params.state.doc)
         const state = {
           hasUnsavedChanges: true,
           undoDepth: helpers.undoDepth(),
@@ -885,15 +987,14 @@ function TextEditor(props: TextEditorProps) {
       centerActiveCursor,
       debounceRefreshToc,
       debounceSaveHandler,
-      debounceUpdateEditorCounter,
-      delegate,
+      debounceUpdateEditorCounterFromDoc,
       id,
       settingData,
     ],
   )
 
-  if (status === TextEditorStatus.NOTEXIST) {
-    return <WarningHeader>File is not exist</WarningHeader>
+  if (loadError) {
+    return <WarningHeader role='alert'>Could not open {curFile.name}: {loadError}</WarningHeader>
   }
 
   // Instant feedback while we wait for the file IPC + initial editor parse.
@@ -940,10 +1041,86 @@ function TextEditor(props: TextEditorProps) {
       active={active}
       onClick={handleWrapperClick}
       onContextMenu={handleContextMenu}
+      onKeyDown={handleMenuKey}
     >
-      <div style={{ height: '100%', display: editorViewType === EditorViewType.PREVIEW ? 'none' : 'block' }}>
-        <MfEditor ref={editorRef} onChange={handleChange} {...editorProps} />
-      </div>
+      {largeDocNotice && (
+        <div
+          data-testid='large-document-banner'
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            padding: '8px 12px',
+            marginBottom: 12,
+            borderRadius: 8,
+            border: '1px solid rgba(127,127,127,0.28)',
+            background: 'rgba(127,127,127,0.08)',
+            fontSize: '0.82rem',
+          }}
+        >
+          <span>
+            {editorViewType === EditorViewType.PREVIEW
+              ? `Large Markdown (${formatDocSizeLabel(content.length)}) — Reading Preview for smooth performance.`
+              : `Large Markdown (${formatDocSizeLabel(content.length)}) — Fast Source mode for smooth editing.`}
+          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            {editorViewType === EditorViewType.PREVIEW ? (
+              <button
+                type='button'
+                onClick={() => bus.emit('editor_toggle_type', EditorViewType.SOURCECODE)}
+                style={{
+                  border: '1px solid currentColor',
+                  background: 'transparent',
+                  color: 'inherit',
+                  borderRadius: 6,
+                  padding: '2px 8px',
+                  fontSize: '0.78rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Edit in Source
+              </button>
+            ) : (
+              <button
+                type='button'
+                onClick={() => bus.emit('editor_toggle_type', EditorViewType.PREVIEW)}
+                style={{
+                  border: '1px solid currentColor',
+                  background: 'transparent',
+                  color: 'inherit',
+                  borderRadius: 6,
+                  padding: '2px 8px',
+                  fontSize: '0.78rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Reading Preview
+              </button>
+            )}
+            <button
+              type='button'
+              aria-label='Dismiss large document notice'
+              onClick={() => setLargeDocNotice(null)}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: 'inherit',
+                opacity: 0.7,
+                cursor: 'pointer',
+                padding: '0 4px',
+              }}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
+      {editorViewType !== EditorViewType.PREVIEW && (
+        <div style={{ height: '100%' }}>
+          <MfEditor ref={editorRef} onChange={handleChange} {...editorProps} />
+        </div>
+      )}
       {editorViewType === EditorViewType.PREVIEW && (
         <GitHubMarkdownPreview content={content} filePath={curFile.path} />
       )}

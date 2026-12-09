@@ -9,7 +9,9 @@ import { logger } from '@/helper/logger'
 import { useEditorStore } from '@/stores'
 import NiceModal from '@ebay/nice-modal-react'
 import { invoke } from '@tauri-apps/api/core'
+import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
+import { buildPathMenuItems } from '@/helper/pathMenuItems'
 import { nanoid } from 'nanoid'
 import { NodeRendererProps } from 'react-arborist'
 import { useTranslation } from 'react-i18next'
@@ -140,6 +142,23 @@ function FileNode({
             }
           },
         })
+
+        if (node.data.path) {
+          // Show in Folder above already reveals; Open and the copy entries
+          // complete the set for files and folders.
+          items.push(
+            ...buildPathMenuItems({
+              path: node.data.path,
+              rootPath: useEditorStore.getState().getRootPath() || undefined,
+              t: (key, fallback) => t(key, { defaultValue: fallback }),
+              copy: (text) => {
+                void writeText(text)
+                toast.success(t('linkmenu.copied', { defaultValue: 'Copied' }))
+              },
+              open: node.data.kind === 'file' ? () => node.select() : undefined,
+            }),
+          )
+        }
 
         items.push({ type: 'divider' as const })
 

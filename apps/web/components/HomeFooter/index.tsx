@@ -15,7 +15,7 @@ export default function HomeFooter() {
           <LogoContainer>
             <Logo size={40} />
           </LogoContainer>
-          <AppName>mdviewy</AppName>
+          <AppName>MDMaster</AppName>
         </LogoLink>
         <CopyrightText>Copyright © 2023-present Supersynergy</CopyrightText>
       </LeftSection>

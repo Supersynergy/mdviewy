@@ -27,8 +27,8 @@ const Playground = () => {
   return (
     <>
       <Head>
-        <title>Playground - mdviewy</title>
-        <meta name='description' content='Experiment with the RME editor in mdviewy playground' />
+        <title>Playground - MDMaster</title>
+        <meta name='description' content='Experiment with the RME editor in MDMaster playground' />
       </Head>
       <Nav
         showSideNav={false}

@@ -1,5 +1,93 @@
 # Changelog
 
+## 0.104.1 — 2026-12-09
+
+- **In-Preview Search (`⌘F`):** Reading Preview now supports instant in-document search with match highlighting, active-match navigation (`Enter`/`Shift+Enter`/`⌘G`), case-sensitivity toggle, safe match capping for 670 KB+ books, and a toolbar search button.
+- **Raycast launcher:** Updated `scripts/raycast/open-mdviewy.sh` icon and project bundle paths to `MDMaster.app`.
+
+## 0.104.0 — 2026-12-09
+
+### Product & Stability
+- mdviewy is now **MDMaster** (`/Applications/MDMaster.app`, `mdmaster` CLI, and `mdmaster://` deep links). Existing settings, app identifiers, `mdviewy` CLI alias, and `mdviewy://` links remain compatible.
+- **Large Markdown books (200 KB – 32 MB):** Eliminated the multi-second main-thread freeze caused by synchronous `docToString` serialization inside editor change events, stopped mounting the hidden WYSIWYG editor during Preview mode, and routed large Markdown files (≥200 KB) to instant Reading Preview and multi-megabyte files (≥2.5 MB) to virtualized Source mode with one-click mode switching.
+- **Preview Table of Contents & Frontmatter:** Reading Preview now populates the interactive, scroll-synced Table of Contents and renders leading YAML frontmatter as a clean metadata header.
+- **Filenames with leading/trailing spaces:** Preserved exact whitespace in CLI and deep-link file arguments (e.g., ` Book Title .md`) instead of trimming filenames.
+- **Desktop reliability:** Ported the non-blocking `setup::init` race guard, active-window/sleep-resume watchdog grace period, `core:window:allow-set-focus` capability, `@tauri-apps/api` listener cleanup patch, and null-safe editor focus handling.
+- Closing a tab, window or workspace waits for pending saves; a cancelled or
+  failed save keeps the draft open.
+- Open UTF-8 and BOM-marked UTF-16 text without changing its encoding on save,
+  preserve symlinks, and recognize Markdown suffixes consistently in the
+  editor and the system Open With dialog.
+- If startup fails, the desktop offers recovery without deleting preferences.
+
+## 0.103.0 — 2026-11-23
+
+### Links
+
+- A plain click now opens a link wherever you only read: the Markdown preview,
+  the RTF preview, the sidebar and dialogs. In the rich editor and the source
+  editor a click still places the cursor, so editing a link's text stays easy.
+  There, hold Cmd (Ctrl on Windows and Linux) and click, or press Cmd/Ctrl+Enter
+  with the cursor on the link. Hovering a link shows where it leads and, in the
+  editors, which key to hold.
+- Links to other Markdown or text files open in a new tab, and a `#heading` at
+  the end of the link scrolls to that heading. A `#heading` link alone jumps
+  within the document. Other existing files open with the app macOS assigns to
+  them. If a file is missing, the message names the path that was tried.
+- Web, mail and phone links open in the default app. For safety mdviewy still
+  refuses programs and installers (`.app`, `.pkg`, `.command`, `.exe` and
+  similar), links to other computers and unknown link types such as
+  `javascript:` or `ftp:`.
+- Web addresses, `www.` addresses and file paths like `docs/a.md` or
+  `~/notes/x.md` in a document now work as links, in the preview, the RTF
+  preview and the source editor. A path only counts when the file exists, so
+  version numbers, ordinary words and code stay plain text. `[[Wiki links]]`
+  open the note next to the document when it exists.
+- Links show a visible focus ring and can be reached with Tab and opened with
+  Enter in the previews. A link that wraps over several lines stays clickable
+  along its whole text.
+- Fixed: "Open with default app" for files such as PDFs in other folders or
+  archives did nothing because the permission was never granted. It now works
+  through a checked built-in command.
+
+### Context menus
+
+- Right-click a link for Open (in the browser, in mdviewy or with the default
+  app, depending on the target), Reveal in Finder, Copy link address, Copy path,
+  Copy relative path, Copy as Markdown link and Copy link text.
+- Right-click an image for Open, Reveal in Finder, Copy image path and Copy
+  image. Right-click selected text or empty space for Copy, Cut and Paste where
+  you can edit, Select all and Find in the document.
+- The previews (including RTF and image files) have the same menu with the
+  editing entries left out.
+- File tabs and the file tree gained Copy path and Copy relative path, tabs also
+  Reveal in Finder and the tree also Open. The context-menu key or Shift+F10
+  opens the menu at the cursor, and Escape closes it.
+- Menu texts exist in English and German. Choosing German in the settings shows
+  these menus in German; the rest of the interface stays in English until it is
+  translated.
+
+### Updated
+
+- Dependencies were refreshed within their existing version ranges: 246 Rust
+  crates and about 650 JavaScript packages (for example React, styled-components,
+  TanStack Query, Sentry, the Babel and Vite plugins). Three groups stay where
+  they were on purpose: the Tauri crates and their JavaScript counterparts
+  (the Rust and JavaScript sides must stay on the same version), the CodeMirror
+  packages (the newer view breaks the Warm Handoff editing test), the panel
+  layout library `react-resizable-panels` (its newer typing no longer builds)
+  and every package whose newest version needs a new major release.
+- Fixed the build: the repository housekeeping of 0.102.0 left a folder without
+  a manifest inside the Cargo workspace, which stopped every Cargo command.
+
+### Changed
+
+- Reorganized the repository without shortening the README: community documents
+  now live in `.github/`, attributions in `docs/ATTRIBUTIONS.md`, shared build,
+  TypeScript, and OSV configuration in `tools/config/`, and the community theme
+  catalog in `apps/desktop/src/assets/community-themes.json`. Updated consumers
+  and contributor documentation; retained root package-manager entry points.
+
 ## 0.102.0 — 2026-11-15
 
 - Markdown handoffs open in the source editor. Answer markers show which fields are open, and Alt+Shift+N moves the cursor to the next one. RTF handoff previews highlight answer markers too.
@@ -440,7 +528,7 @@ Supersedes tags `v0.93.0` and `v0.93.1`, which carried this same work.
 
 ### Verified
 
-- `rust-modernize /Users/master/projects/mdviewy`
+- `rust-modernize <repo-root>`
 - `cargo check -p mdviewy-core --features fts`
 - `just check` (12 nextest tests passed; cached `cargo audit` still reports 20 allowed transitive warnings)
 - `rescope record --duration 180s --interval 1s --cmd-regex 'cargo|rustc|clippy|nextest|audit|mdviewy' --show-command --limit 15`

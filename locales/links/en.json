@@ -1,0 +1,43 @@
+{
+  "linkmenu": {
+    "open": "Open",
+    "reveal": "Reveal in Finder",
+    "copied": "Copied",
+    "copy_image_failed": "Could not copy the image",
+    "cut": "Cut",
+    "copy": "Copy",
+    "paste": "Paste",
+    "paste_plain": "Paste as plain text",
+    "select_all": "Select all",
+    "find": "Find in document",
+    "find_selection": "Find “{{text}}”",
+    "copy_path": "Copy path",
+    "copy_relative_path": "Copy relative path",
+    "copy_file_path": "Copy file path",
+    "link": {
+      "open_browser": "Open in browser",
+      "open_default": "Open with default app",
+      "open_in_app": "Open in MDMaster",
+      "go_to_heading": "Go to heading",
+      "copy_address": "Copy link address",
+      "copy_markdown": "Copy as Markdown link",
+      "copy_text": "Copy link text"
+    },
+    "image": {
+      "open": "Open image",
+      "copy_path": "Copy image path",
+      "copy_address": "Copy image address",
+      "copy": "Copy image"
+    }
+  },
+  "link": {
+    "hint_open": "{{key}}+click to open",
+    "not_found": "File not found: {{path}}",
+    "blocked_exec": "Not opened: {{name}} would execute on open",
+    "blocked_scheme": "Not opened: {{href}} uses a link type MDMaster does not open",
+    "blocked_remote": "Not opened: {{href}} points to another computer",
+    "no_document": "Save the document first: {{href}} is relative to its folder",
+    "anchor_missing": "No heading “{{anchor}}” in this document",
+    "open_failed": "Could not open {{target}}"
+  }
+}

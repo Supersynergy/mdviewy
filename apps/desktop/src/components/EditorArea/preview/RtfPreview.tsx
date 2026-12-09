@@ -2,8 +2,7 @@ import { FileResultCode, FileSysResult } from '@/helper/filesys'
 import { answerStatus, isHandoffFile } from '@/helper/handoff'
 import { rtfToText } from '@/helper/rtfToText'
 import { invoke } from '@tauri-apps/api/core'
-import { openPath } from '@tauri-apps/plugin-opener'
-import { FC, useEffect, useState } from 'react'
+import { FC, useEffect, useRef, useState } from 'react'
 import styled from 'styled-components'
 import { Button } from 'zens'
 
@@ -39,6 +38,23 @@ export const RtfPreview: FC<RtfPreviewProps> = ({ filePath }) => {
     }
   }, [filePath])
 
+  const textRef = useRef<HTMLDivElement>(null)
+  const text = state.status === 'ok' ? state.text : ''
+
+  // Bare URLs and file paths that exist become links, as in the Markdown
+  // preview. Lazy: keeps the Tauri bridge out of this chunk and the tests.
+  useEffect(() => {
+    const root = textRef.current
+    if (!root || !text) return
+    let cancelled = false
+    void import('./rtfLinks')
+      .then(({ linkifyRtf }) => linkifyRtf(root, filePath, () => cancelled))
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [text, filePath])
+
   if (state.status === 'loading') return <Container aria-busy='true' />
   if (state.status === 'error') {
     return (
@@ -46,7 +62,15 @@ export const RtfPreview: FC<RtfPreviewProps> = ({ filePath }) => {
         <ErrorBlock>
           <p>Could not render RTF: {state.message}</p>
           {filePath && (
-            <Button onClick={() => void openPath(filePath).catch(() => {})}>Open externally</Button>
+            <Button
+              onClick={() =>
+                void import('@/services/linkOpener').then(({ openWithDefaultApp }) =>
+                  openWithDefaultApp(filePath),
+                )
+              }
+            >
+              Open externally
+            </Button>
           )}
         </ErrorBlock>
       </Container>
@@ -54,8 +78,8 @@ export const RtfPreview: FC<RtfPreviewProps> = ({ filePath }) => {
   }
 
   return (
-    <Container>
-      <DocumentText>{isHandoffFile(filePath) && state.text
+    <Container data-mdviewy-links=''>
+      <DocumentText ref={textRef}>{isHandoffFile(filePath) && state.text
         ? state.text.split('\n').map((line, i) => <div key={i} data-answer={answerStatus(line)}>{line || ' '}</div>)
         : state.text || ' '}</DocumentText>
     </Container>

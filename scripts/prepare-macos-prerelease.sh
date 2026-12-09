@@ -8,7 +8,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
 fi
 
 BUNDLE_ROOT="${1:?usage: prepare-macos-prerelease.sh <bundle-root>}"
-APP_PATH="$BUNDLE_ROOT/macos/mdviewy.app"
+APP_PATH="$BUNDLE_ROOT/macos/MDMaster.app"
 DMG_DIR="$BUNDLE_ROOT/dmg"
 DMG_SCRIPT="$DMG_DIR/bundle_dmg.sh"
 
@@ -58,13 +58,13 @@ codesign \
   "$APP_PATH"
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 
-ditto "$APP_PATH" "$STAGING_DIR/mdviewy.app"
+ditto "$APP_PATH" "$STAGING_DIR/MDMaster.app"
 
 # Rebuild the image after signing; modifying only the app outside the existing
 # DMG would leave the downloadable artifact with the original invalid bundle.
 bash "$DMG_SCRIPT" \
-  --volname mdviewy \
-  --icon mdviewy.app 160 185 \
+  --volname MDMaster \
+  --icon MDMaster.app 160 185 \
   --app-drop-link 480 185 \
   --window-size 640 400 \
   "$REBUILT_DMG" \
@@ -77,9 +77,9 @@ hdiutil attach \
   "$REBUILT_DMG" >/dev/null
 MOUNTED=1
 
-codesign --verify --deep --strict --verbose=2 "$MOUNT_DIR/mdviewy.app"
+codesign --verify --deep --strict --verbose=2 "$MOUNT_DIR/MDMaster.app"
 
-bundle_id="$(plutil -extract CFBundleIdentifier raw "$MOUNT_DIR/mdviewy.app/Contents/Info.plist")"
+bundle_id="$(plutil -extract CFBundleIdentifier raw "$MOUNT_DIR/MDMaster.app/Contents/Info.plist")"
 if [[ "$bundle_id" != "com.supersynergy.mdviewy" ]]; then
   echo "Unexpected bundle identifier: $bundle_id"
   exit 1

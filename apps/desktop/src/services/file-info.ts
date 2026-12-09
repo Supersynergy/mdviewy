@@ -1,21 +1,9 @@
-import { FileResultCode, FileSysResult } from '@/helper/filesys'
+import type { FileSysResult, IFile } from '@/helper/filesys'
 import { invoke } from '@tauri-apps/api/core'
 
-export const getFileContent = async (params: { filePath?: string }) => {
-  const { filePath } = params
-  if (!filePath) {
-    return null
-  }
-  const isExists = await invoke('file_exists', { filePath })
-  if (isExists) {
-    const res = await invoke<FileSysResult>('get_file_content', {
-      filePath,
-    })
-    if (res.code !== FileResultCode.Success) {
-      return null
-    }
-    return res.content
-  } else {
-    return null
-  }
-}
+// Only the first editor mount consumes an open-time read. Reopening a
+// workspace tab must read the disk again, not reuse its old contents.
+export const initialFileContent = new WeakMap<IFile, string>()
+
+export const getFileContent = (filePath: string) =>
+  invoke<FileSysResult>('get_file_content', { filePath })

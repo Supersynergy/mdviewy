@@ -52,16 +52,16 @@ fn opened_path_from_url(url: &url::Url) -> String {
         }
     }
 
-    // Deep links: `mdviewy://open?path=/abs/file.md` or `mdviewy:///abs/file.md`.
-    // Agents can generate these without shelling out.
-    if url.scheme() == "mdviewy" {
+    // Deep links: `mdmaster://open?path=/abs/file.md`, `mdviewy://open?path=/abs/file.md`,
+    // or `mdmaster:///abs/file.md`. Agents can generate these without shelling out.
+    if matches!(url.scheme(), "mdviewy" | "mdmaster") {
         for (key, value) in url.query_pairs() {
             if key == "path" {
                 return value.into_owned();
             }
         }
         let host = url.host_str().unwrap_or_default();
-        // `mdviewy://open` with no ?path= must not become a literal "open"
+        // `mdviewy://open` / `mdmaster://open` with no ?path= must not become a literal "open"
         // path — the verb is a route, not a file.
         if host == "open" && url.path().is_empty() {
             return String::new();
@@ -80,20 +80,23 @@ fn opened_path_from_url(url: &url::Url) -> String {
 }
 
 fn opened_path_from_arg(arg: &str, cwd: &str) -> Option<String> {
-    let value = arg.trim();
+    let trimmed = arg.trim();
     // Skip CLI flags (-psn_ from Finder, --flags, -- separator). Without this,
-    // `mdviewy --help`-style invocations become bogus paths and open failure
+    // `mdmaster --help`-style invocations become bogus paths and open failure
     // toasts in agents' hands.
-    if value.is_empty() || value == "--" || value.starts_with('-') {
+    if trimmed.is_empty() || trimmed == "--" || trimmed.starts_with('-') {
         return None;
     }
 
-    if value.contains("://") {
-        if let Ok(url) = url::Url::parse(value) {
+    if trimmed.contains("://") {
+        if let Ok(url) = url::Url::parse(trimmed) {
             return Some(opened_path_from_url(&url));
         }
     }
 
+    // Preserve leading and trailing spaces in real filenames (e.g.
+    // " Sample Book - Edition .md").
+    let value = arg.trim_matches(|c| c == '\r' || c == '\n');
     let path = PathBuf::from(value);
     let path = if path.is_absolute() {
         path
@@ -193,6 +196,7 @@ pub fn run() {
             fc::cmd::create_folder,
             fc::cmd::delete_folder,
             fc::cmd::file_exists,
+            fc::cmd::open_path_external,
             fc::cmd::move_files_to_target_folder,
             fc::cmd::path_join,
             fc::cmd::get_md_relative_path,
@@ -367,7 +371,7 @@ pub fn run() {
                 diagnostics::forget_window(window_label);
                 if let Ok(mut instances) = WINDOW_INSTANCES.lock() {
                     instances.remove(window_label);
-                    println!(
+                    tracing::info!(
                         "Removed window '{}' from WINDOW_INSTANCES on close",
                         window_label
                     );
@@ -406,14 +410,14 @@ pub fn run() {
                     }
                 }
 
-                println!("Processed opened paths: {:?}", opened_paths);
+                tracing::info!("Processed opened paths: {:?}", opened_paths);
 
                 // get_focused_window already falls back to the last live
                 // window; None here means the app runs with zero windows —
                 // create one instead of dropping the file into a void queue.
                 if let Some(window) = window_manager::get_focused_window(_app) {
                     use tauri::Emitter;
-                    println!("Emitting to window: {}", window.label());
+                    tracing::info!("Emitting to window: {}", window.label());
                     // Warm-instance file open (app already running, window not
                     // OS-focused/minimized): without unminimize+focus the file
                     // loads invisibly behind other apps — looks like "nothing
@@ -425,13 +429,13 @@ pub fn run() {
                         true,
                     ));
                     let result = window.emit("opened-urls", opened_paths.clone());
-                    println!("Emit result: {:?}", result);
+                    tracing::info!("Emit result: {:?}", result);
                 } else {
-                    println!("No live window — creating one for opened paths");
+                    tracing::info!("No live window — creating one for opened paths");
                     let handle = _app.clone();
                     tauri::async_runtime::spawn(async move {
                         if let Err(e) = crate::setup::init(handle, opened_paths) {
-                            eprintln!("Reopen window failed: {:?}", e);
+                            tracing::error!("Reopen window failed: {:?}", e);
                         }
                     });
                 }
@@ -466,7 +470,34 @@ mod tests {
 
     #[test]
     fn arg_accepts_deep_link_url() {
-        let paths = opened_paths_from_args(vec!["mdviewy://open?path=%2Ftmp%2Fdoc.rtf"], "/cwd");
-        assert_eq!(paths, vec!["/tmp/doc.rtf"]);
+        let paths = opened_paths_from_args(
+            vec![
+                "mdviewy://open?path=%2Ftmp%2Fdoc.rtf",
+                "mdmaster://open?path=%2Ftmp%2F%20Book%20.md",
+            ],
+            "/cwd",
+        );
+        assert_eq!(paths, vec!["/tmp/doc.rtf", "/tmp/ Book .md"]);
+    }
+
+    #[test]
+    fn args_preserve_leading_and_trailing_spaces_in_filenames() {
+        let paths = opened_paths_from_args(
+            vec![
+                " Sample Book - Edition .md",
+                "/books/ Sample Book - Edition .md",
+                "file:///tmp/%20Spaced%20Book%20.md",
+                "   ",
+            ],
+            "/cwd",
+        );
+        assert_eq!(
+            paths,
+            vec![
+                "/cwd/ Sample Book - Edition .md",
+                "/books/ Sample Book - Edition .md",
+                "/tmp/ Spaced Book .md",
+            ]
+        );
     }
 }

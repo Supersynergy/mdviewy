@@ -43,7 +43,8 @@ Root
 - `components/QuickSearchBar`: active-document quick find with history.
 - `components/Explorer`: file filter, tree/flat views, and frecency list.
 - `components/TableOfContent/CustomToc`: chapter-numbered TOC renderer.
-- `hooks/useExternalLinks`: routes external links through Tauri opener.
+- `hooks/useLinkInteractions`: one document-level handler for clicks, Cmd/Ctrl+Enter, hover hints and modifier state; opens links through `services/linkOpener` (policy in `helper/link-actions`, DOM helpers in `helper/link-dom`).
+- `components/EditorArea/editorContextMenu`: context-menu builder for the editor, the previews and (via `helper/pathMenuItems`) tabs and the file tree.
 
 ## Verification Recipes
 
