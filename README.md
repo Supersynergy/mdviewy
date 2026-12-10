@@ -21,7 +21,7 @@
 <p align="center">
   <a href="https://github.com/Supersynergy/MDMaster/releases/tag/v0.104.1"><img alt="Release v0.104.1" src="https://img.shields.io/badge/Release-v0.104.1-2563EB?style=flat-square&logo=github"></a>
   <a href="https://github.com/Supersynergy/MDMaster/actions/workflows/ci.yml"><img alt="CI checks" src="https://img.shields.io/github/actions/workflow/status/Supersynergy/MDMaster/ci.yml?branch=main&style=flat-square&label=checks"></a>
-  <img alt="Fast Mode up to 32 MB" src="https://img.shields.io/badge/Large_Files-200_KB%E2%80%9332_MB_Fast_Mode-059669?style=flat-square">
+  <img alt="Fast Mode for Large Docs and Logs" src="https://img.shields.io/badge/Large_Files-Fast_Mode_%26_Giant_Logs-059669?style=flat-square">
   <img alt="macOS Windows Linux" src="https://img.shields.io/badge/Platforms-macOS_%7C_Windows_%7C_Linux-111827?style=flat-square">
   <a href="LICENSE"><img alt="AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-6D28D9?style=flat-square"></a>
 </p>
@@ -44,7 +44,7 @@
 
 ## What's New in v0.104.1
 
-- **Large Markdown Books (200 KB – 32 MB):** Eliminated synchronous `docToString` freezes and hidden WYSIWYG mounting during Preview. Large files open straight into instant Reading Preview (≥ 200 KB) or virtualized Source mode (≥ 2.5 MB) with one-click switching.
+- **Large Docs & Giant Logs:** Eliminated synchronous `docToString` freezes and hidden WYSIWYG mounting during Preview. Large Markdown documents open straight into instant Reading Preview or virtualized Source mode, backed by an `O(1)` seek-based Rust windowed/tail reader for giant logs without loading entire multi-gigabyte files into RAM.
 - **In-Preview Search (`⌘F` / `Ctrl+F`), Live TOC & Frontmatter:** Search directly inside Reading Preview with match highlighting and active-match navigation, jump via a scroll-synced Table of Contents, and inspect clean YAML frontmatter headers.
 - **One-Click Links & Rich Context Menus:** Open URLs, local paths, and wiki-links in one click from reading surfaces (modifier-click in editors), plus context menus for links, images, selections, tabs, and the workspace tree.
 - **Atomic Save & Filename Preservation:** Exact preservation of leading/trailing spaces in filenames, safer autosave queue, startup recovery UI, and non-blocking boot initialization.
@@ -59,7 +59,7 @@
 | --- | --- |
 | **GitHub README Fidelity** | Dedicated Reading Preview opens `README.md` automatically with sanitized HTML, GFM tables, task lists, `[!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]` alerts, relative assets, math, and Mermaid diagrams. |
 | **Safe Round-Trip Editing** | Switch freely between Preview, Pretty (WYSIWYG), and Source. If a document uses GitHub-only syntax that WYSIWYG cannot round-trip cleanly, MDMaster opens Source mode instead of silently rewriting your file. |
-| **Large-File Fast Mode** | Opens 200 KB – 32 MB specifications and generated docs without stalling the UI, using virtualized Source mode and zero hidden editor mounts. |
+| **Large-File & Log Engine** | Opens massive specifications, generated docs, and giant logs without stalling the UI, using virtualized Source mode, zero hidden editor mounts, and `O(1)` seek-based Rust windowed/tail reading. |
 | **Warm Handoffs** | Open `_handoff-*.md` files to review and answer structured questions inline with live gold/green `>>>Userantwort:` fields and `Alt+Shift+N` jump navigation. |
 | **Workspace Navigation** | Scoped file tree, quick open, full-text search, command palette, scroll-synced outline, bookmarks, tabs, and recent files — without indexing your home directory. |
 | **Smart Actions** | Metadata and word insights, deterministic document briefs, local-path actions, GitHub repository detection, and agent-ready handoff packs. |
@@ -76,7 +76,7 @@
 | --- | --- | --- | --- | --- |
 | **Open any folder or `.md` file directly (no vault setup)** | **Yes — instant** | Requires vault | Yes | Yes |
 | **Dedicated GitHub README Preview (GFM alerts, relative assets)** | **Auto-opens in Preview** | Plugin needed | Partial | Basic split preview |
-| **200 KB – 32 MB Markdown files without UI freeze** | **Fast Mode + virtualized Source** | Can lag on large files | Can lag | Source only |
+| **Massive Markdown files & giant logs without UI freeze** | **Fast Mode + virtualized Source + O(1) log seek** | Can lag on large files | Can lag | Source only |
 | **Structured AI/team Warm Handoffs (`>>>Userantwort:`)** | **Built-in (`Alt+Shift+N`)** | No | No | No |
 | **Refuses silent syntax mangling on GitHub-only Markdown** | **Falls back to Source** | Plain text | Rewrites on save | Plain text |
 | **Open-source license & zero cloud account** | **AGPL-3.0-only · 100% local** | Proprietary core | Proprietary (paid) | MIT / telemetry opts |
@@ -88,7 +88,7 @@
 ## Warm Handoffs & Large-File Engine
 
 <p align="center">
-  <img src="docs/assets/mdmaster-handoff.png" alt="Illustrated overview of MDMaster Warm Handoffs showing green answered and gold open Userantwort fields alongside the 200 KB to 32 MB Fast Mode engine and context menus." width="960">
+  <img src="docs/assets/mdmaster-handoff.png" alt="Illustrated overview of MDMaster Warm Handoffs showing green answered and gold open Userantwort fields alongside the large-file and giant-log engine and context menus." width="960">
 </p>
 
 Open any file named `_handoff-project.md` in Source mode and put `>>>Userantwort:` on its own line under each question. Empty fields highlight in **gold**; typing an answer on the same line turns the field **green** and updates the open count. Press `Alt+Shift+N` to jump to the next open field, then save as standard Markdown. Standard `[!IMPORTANT]`, `[!WARNING]`, `[!NOTE]`, `[!TIP]`, and `[!CAUTION]` callouts and RTF handoff previews are highlighted automatically.

@@ -5,7 +5,7 @@ use natural_sort_rs::Natural;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::future::Future;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use crate::task_system::error::SystemError;
@@ -495,6 +495,34 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn windowed_and_tail_reader_handle_giant_logs_and_utf8_boundaries() {
+        let dir = tempfile::tempdir().unwrap();
+        let utf8_path = dir.path().join("unicode.log");
+        let sample = "Grüße 🎉 line-1\nÄnderung 🌍 line-2\n";
+        fs::write(&utf8_path, sample).unwrap();
+        // Start right inside a multi-byte UTF-8 character ('ü' starts at byte 2)
+        let win = read_file_window(utf8_path.to_str().unwrap(), 3, 12);
+        assert!(matches!(win.code, FileResultCode::Success), "{}", win.content);
+        assert!(win.has_more);
+        assert!(!win.content.is_empty());
+
+        // Giant sparse log (> 200 MiB) with real log lines at the tail: O(1) seek
+        let giant_path = dir.path().join("giant.log");
+        let tail_line = "[2026-12-10] INFO giant log tail verified\n";
+        let giant_offset: u64 = 200 * 1024 * 1024;
+        {
+            let mut f = fs::File::create(&giant_path).unwrap();
+            f.seek(SeekFrom::Start(giant_offset)).unwrap();
+            f.write_all(tail_line.as_bytes()).unwrap();
+        }
+        let tail = read_file_tail(giant_path.to_str().unwrap(), tail_line.len());
+        assert!(matches!(tail.code, FileResultCode::Success), "{}", tail.content);
+        assert_eq!(tail.content, tail_line);
+        assert_eq!(tail.total_bytes, giant_offset + tail_line.len() as u64);
+        assert!(!tail.has_more);
+    }
+
     #[cfg(unix)]
     #[test]
     fn write_file_preserves_symlink() {
@@ -537,9 +565,22 @@ pub fn files_to_json(files: Vec<FileInfo>) -> FileResult {
     }
 }
 
-/// Text loads stay below this; larger files would freeze the webview during
-/// IPC transfer + editor mount. Binary previews use read_u8_array_from_file.
-const MAX_TEXT_FILE_BYTES: u64 = 32 * 1024 * 1024;
+/// Direct full-file editable loads stay below 128 MiB; giant logs and files
+/// beyond this threshold use `read_file_window` / `read_file_tail` for O(1)
+/// seek-based streaming without loading the entire file into RAM.
+const MAX_TEXT_FILE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_WINDOW_BYTES: usize = 16 * 1024 * 1024;
+const DEFAULT_WINDOW_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct FileWindowResult {
+    pub code: FileResultCode,
+    pub content: String,
+    pub offset: u64,
+    pub bytes_read: u64,
+    pub total_bytes: u64,
+    pub has_more: bool,
+}
 
 #[derive(Clone, Copy)]
 enum TextBom {
@@ -605,7 +646,9 @@ fn file_io_error(action: &str, error: io::Error) -> FileResult {
 pub fn read_file(path: &str) -> FileResult {
     let too_large = || FileResult {
         code: FileResultCode::TooLarge,
-        content: String::from("File is too large to open as text (limit: 32 MiB)"),
+        content: String::from(
+            "File exceeds direct edit limit (128 MiB); use windowed reading for giant logs",
+        ),
     };
     let metadata = match fs::metadata(path) {
         Ok(metadata) => metadata,
@@ -641,6 +684,142 @@ pub fn read_file(path: &str) -> FileResult {
             ),
         },
     }
+}
+
+/// Reads a UTF-8 byte window from any file in O(1) seek time, safely aligning
+/// multibyte UTF-8 boundaries so multi-gigabyte logs can be inspected instantly
+/// without loading the entire file into memory.
+pub fn read_file_window(path: &str, offset: u64, max_bytes: usize) -> FileWindowResult {
+    let err_result = |code: FileResultCode, content: String| FileWindowResult {
+        code,
+        content,
+        offset,
+        bytes_read: 0,
+        total_bytes: 0,
+        has_more: false,
+    };
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            let io_err = file_io_error("read", error);
+            return err_result(io_err.code, io_err.content);
+        }
+    };
+    if !metadata.is_file() {
+        return err_result(
+            FileResultCode::InvalidPath,
+            String::from("Not a regular file; cannot open as text"),
+        );
+    }
+    let total_bytes = metadata.len();
+    let clamped_offset = offset.min(total_bytes);
+    let window_len = if max_bytes == 0 {
+        DEFAULT_WINDOW_BYTES
+    } else {
+        max_bytes.min(MAX_WINDOW_BYTES)
+    };
+    let mut file = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(error) => {
+            let io_err = file_io_error("read", error);
+            return err_result(io_err.code, io_err.content);
+        }
+    };
+    if let Err(error) = file.seek(SeekFrom::Start(clamped_offset)) {
+        let io_err = file_io_error("seek", error);
+        return err_result(io_err.code, io_err.content);
+    }
+    let mut bytes = Vec::with_capacity(window_len.min((total_bytes - clamped_offset) as usize));
+    if let Err(error) = file.take(window_len as u64).read_to_end(&mut bytes) {
+        let io_err = file_io_error("read", error);
+        return err_result(io_err.code, io_err.content);
+    }
+    let raw_read = bytes.len();
+    // Skip leading UTF-8 continuation bytes when starting mid-file.
+    let mut start = 0usize;
+    if clamped_offset > 0 {
+        while start < bytes.len() && start < 4 && (bytes[start] & 0b1100_0000) == 0b1000_0000 {
+            start += 1;
+        }
+    } else if bytes.starts_with(b"\xef\xbb\xbf") {
+        start = 3;
+    }
+    // Trim incomplete trailing UTF-8 sequence when more bytes remain.
+    let mut slice = &bytes[start..];
+    if clamped_offset + (raw_read as u64) < total_bytes {
+        let mut trim = slice.len();
+        for back in 1..=3.min(slice.len()) {
+            let b = slice[slice.len() - back];
+            if (b & 0b1000_0000) == 0 {
+                break;
+            }
+            if (b & 0b1100_0000) == 0b1100_0000 {
+                let expected = if (b & 0b1111_1000) == 0b1111_0000 {
+                    4
+                } else if (b & 0b1111_0000) == 0b1110_0000 {
+                    3
+                } else {
+                    2
+                };
+                if back < expected {
+                    trim = slice.len() - back;
+                }
+                break;
+            }
+        }
+        slice = &slice[..trim];
+    }
+    let content = match std::str::from_utf8(slice) {
+        Ok(text)
+            if !text
+                .bytes()
+                .any(|b| matches!(b, 0..=8 | 14..=26 | 28..=31 | 127)) =>
+        {
+            text.to_owned()
+        }
+        _ => {
+            return err_result(
+                FileResultCode::InvalidText,
+                String::from("Window is not readable as UTF-8 text"),
+            );
+        }
+    };
+    let effective_offset = clamped_offset + start as u64;
+    let bytes_read = slice.len() as u64;
+    let has_more = effective_offset + bytes_read < total_bytes;
+    FileWindowResult {
+        code: FileResultCode::Success,
+        content,
+        offset: effective_offset,
+        bytes_read,
+        total_bytes,
+        has_more,
+    }
+}
+
+/// Seeks directly to the end of a file and reads up to `max_bytes` in O(1) time.
+pub fn read_file_tail(path: &str, max_bytes: usize) -> FileWindowResult {
+    let metadata = match fs::metadata(path) {
+        Ok(m) => m,
+        Err(error) => {
+            let io_err = file_io_error("read", error);
+            return FileWindowResult {
+                code: io_err.code,
+                content: io_err.content,
+                offset: 0,
+                bytes_read: 0,
+                total_bytes: 0,
+                has_more: false,
+            };
+        }
+    };
+    let window_len = if max_bytes == 0 {
+        DEFAULT_WINDOW_BYTES
+    } else {
+        max_bytes.min(MAX_WINDOW_BYTES)
+    };
+    let start_offset = metadata.len().saturating_sub(window_len as u64);
+    read_file_window(path, start_offset, window_len)
 }
 
 fn atomic_write(path: &Path, content: &[u8]) -> io::Result<()> {
@@ -1089,6 +1268,38 @@ pub mod cmd {
             .unwrap_or_else(|error| FileResult {
                 code: FileResultCode::UnknownError,
                 content: format!("Failed to read file: {error}"),
+            })
+    }
+
+    #[tauri::command]
+    pub async fn read_file_window(
+        file_path: String,
+        offset: u64,
+        max_bytes: usize,
+    ) -> fc::FileWindowResult {
+        tokio::task::spawn_blocking(move || fc::read_file_window(&file_path, offset, max_bytes))
+            .await
+            .unwrap_or_else(|error| fc::FileWindowResult {
+                code: FileResultCode::UnknownError,
+                content: format!("Failed to read file window: {error}"),
+                offset,
+                bytes_read: 0,
+                total_bytes: 0,
+                has_more: false,
+            })
+    }
+
+    #[tauri::command]
+    pub async fn read_file_tail(file_path: String, max_bytes: usize) -> fc::FileWindowResult {
+        tokio::task::spawn_blocking(move || fc::read_file_tail(&file_path, max_bytes))
+            .await
+            .unwrap_or_else(|error| fc::FileWindowResult {
+                code: FileResultCode::UnknownError,
+                content: format!("Failed to read file tail: {error}"),
+                offset: 0,
+                bytes_read: 0,
+                total_bytes: 0,
+                has_more: false,
             })
     }
 

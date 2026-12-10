@@ -188,6 +188,8 @@ pub fn run() {
             diagnostics::frontend_diag_log,
             fc::cmd::open_folder_async,
             fc::cmd::get_file_content,
+            fc::cmd::read_file_window,
+            fc::cmd::read_file_tail,
             fc::cmd::write_file,
             fc::cmd::write_u8_array_to_file,
             fc::cmd::read_u8_array_from_file,

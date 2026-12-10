@@ -7,7 +7,7 @@ exclude = ["tools/config"]
 [workspace.package]
 edition = "2024"
 rust-version = "1.95"
-repository = "https://github.com/Supersynergy/mdviewy"
+repository = "https://github.com/Supersynergy/MDMaster"
 homepage = "https://github.com/Supersynergy/mdviewy"
 license = "AGPL-3.0-only"
 
