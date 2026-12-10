@@ -19,8 +19,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Supersynergy/mdviewy/releases/tag/v0.104.1"><img alt="Release v0.104.1" src="https://img.shields.io/badge/Release-v0.104.1-2563EB?style=flat-square&logo=github"></a>
-  <a href="https://github.com/Supersynergy/mdviewy/actions/workflows/ci.yml"><img alt="CI checks" src="https://img.shields.io/github/actions/workflow/status/Supersynergy/mdviewy/ci.yml?branch=main&style=flat-square&label=checks"></a>
+  <a href="https://github.com/Supersynergy/MDMaster/releases/tag/v0.104.1"><img alt="Release v0.104.1" src="https://img.shields.io/badge/Release-v0.104.1-2563EB?style=flat-square&logo=github"></a>
+  <a href="https://github.com/Supersynergy/MDMaster/actions/workflows/ci.yml"><img alt="CI checks" src="https://img.shields.io/github/actions/workflow/status/Supersynergy/MDMaster/ci.yml?branch=main&style=flat-square&label=checks"></a>
   <img alt="Fast Mode up to 32 MB" src="https://img.shields.io/badge/Large_Files-200_KB%E2%80%9332_MB_Fast_Mode-059669?style=flat-square">
   <img alt="macOS Windows Linux" src="https://img.shields.io/badge/Platforms-macOS_%7C_Windows_%7C_Linux-111827?style=flat-square">
   <a href="LICENSE"><img alt="AGPL-3.0-only" src="https://img.shields.io/badge/License-AGPL--3.0--only-6D28D9?style=flat-square"></a>
@@ -115,7 +115,7 @@ Open any file named `_handoff-project.md` in Source mode and put `>>>Userantwort
 
 ### 1. Download a release build
 
-Get the latest verified Apple Silicon macOS bundle and cross-platform installers from [**Release v0.104.1**](https://github.com/Supersynergy/mdviewy/releases/tag/v0.104.1) (older builds stay in the [release archive](https://github.com/Supersynergy/mdviewy/releases)):
+Get the latest verified Apple Silicon macOS bundle and cross-platform installers from [**Release v0.104.1**](https://github.com/Supersynergy/MDMaster/releases/tag/v0.104.1) (older builds stay in the [release archive](https://github.com/Supersynergy/MDMaster/releases)):
 
 | Platform | Package |
 | --- | --- |
@@ -149,8 +149,8 @@ mdviewy README.md
 Requirements: **Node.js 26**, **Corepack / Yarn 4**, current stable **Rust**, and the [Tauri v2 system prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS.
 
 ```sh
-git clone https://github.com/Supersynergy/mdviewy.git
-cd mdviewy
+git clone https://github.com/Supersynergy/MDMaster.git
+cd MDMaster
 corepack enable
 yarn install --immutable
 yarn setup
@@ -191,8 +191,8 @@ yarn build:desktop
 <p align="center">
   <strong>Made by <a href="https://github.com/Supersynergy">SuperSynergy</a></strong> ·
   <a href="https://github.com/Supersynergy">GitHub Profile</a> ·
-  <a href="https://github.com/Supersynergy/mdviewy/releases/tag/v0.104.1">v0.104.1 Release</a> ·
-  <a href="https://github.com/Supersynergy/mdviewy/issues">Report an Issue</a> ·
+  <a href="https://github.com/Supersynergy/MDMaster/releases/tag/v0.104.1">v0.104.1 Release</a> ·
+  <a href="https://github.com/Supersynergy/MDMaster/issues">Report an Issue</a> ·
   <a href="CHANGELOG.md">Changelog</a> ·
   <a href="LICENSE">AGPL-3.0-only License</a>
 </p>
